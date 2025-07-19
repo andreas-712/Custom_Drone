@@ -1,4 +1,4 @@
-# Drone firmware using STM32CubeIDE
+# Drone Firmware using STM32CubeIDE
 
 ## Programmed in C with FreeRTOS
 
