@@ -26,15 +26,36 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 
+#include "dshot.h"
+#include "spi.h"
+#include <stdint.h>
+
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
 /* USER CODE BEGIN PTD */
 
+// Motion types that will be received over SPI
+typedef struct {
+	int16_t front;
+	int16_t side;
+	int16_t vertical;
+}; Motion_t;
+
 /* USER CODE END PTD */
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
+
+// 3 signed ints
+#define SPI_FRAME_LEN 6U
+#define DSHOT_FRAME_LEN DSHOT_BITS
+#define MIN_DSHOT 0U
+#define MAX_DSHOT 2047U
+#define XY_SCALER 50
+#define VERT_SENS_MULTIPLIER 1
+#define MIN_RAW_THROTTLE 2000
+#define MAX_RAW_THROTTLE 20000
 
 /* USER CODE END PD */
 
@@ -46,13 +67,54 @@
 /* Private variables ---------------------------------------------------------*/
 /* USER CODE BEGIN Variables */
 
+static uint8_t spiRxBuf[SPI_FRAME_LEN];
+static uint16_t dshot_buf[DSHOT_FRAME_LEN];
+static Motion_t newMotion;
+static const uint32_t motorChannels[4] = {
+		TIM_CHANNEL_1,
+		TIM_CHANNEL_2,
+		TIM_CHANNEL_3,
+		TIM_CHANNEL_4
+};
+
 /* USER CODE END Variables */
-/* Definitions for defaultTask */
-osThreadId_t defaultTaskHandle;
-const osThreadAttr_t defaultTask_attributes = {
-  .name = "defaultTask",
-  .stack_size = 128 * 4,
-  .priority = (osPriority_t) osPriorityNormal,
+/* Definitions for ControlTask */
+osThreadId_t ControlTaskHandle;
+const osThreadAttr_t ControlTask_attributes = {
+  .name = "ControlTask",
+  .stack_size = 256 * 4,
+  .priority = (osPriority_t) osPriorityHigh1,
+};
+/* Definitions for MotorTask */
+osThreadId_t MotorTaskHandle;
+const osThreadAttr_t MotorTask_attributes = {
+  .name = "MotorTask",
+  .stack_size = 256 * 4,
+  .priority = (osPriority_t) osPriorityRealtime1,
+};
+/* Definitions for SPITask */
+osThreadId_t SPITaskHandle;
+const osThreadAttr_t SPITask_attributes = {
+  .name = "SPITask",
+  .stack_size = 256 * 4,
+  .priority = (osPriority_t) osPriorityAboveNormal1,
+};
+/* Definitions for IMUTask */
+osThreadId_t IMUTaskHandle;
+const osThreadAttr_t IMUTask_attributes = {
+  .name = "IMUTask",
+  .stack_size = 256 * 4,
+  .priority = (osPriority_t) osPriorityNormal1,
+};
+/* Definitions for ThrottleQueue */
+osMessageQueueId_t ThrottleQueueHandle;
+const osMessageQueueAttr_t ThrottleQueue_attributes = {
+  .name = "ThrottleQueue"
+};
+/* Definitions for SPI_Sem */
+osSemaphoreId_t SPI_SemHandle;
+const osSemaphoreAttr_t SPI_Sem_attributes = {
+  .name = "SPI_Sem"
 };
 
 /* Private function prototypes -----------------------------------------------*/
@@ -60,7 +122,10 @@ const osThreadAttr_t defaultTask_attributes = {
 
 /* USER CODE END FunctionPrototypes */
 
-void StartDefaultTask(void *argument);
+void StartControlTask(void *argument);
+void StartMotorTask(void *argument);
+void StartSPITask(void *argument);
+void StartIMUTask(void *argument);
 
 void MX_FREERTOS_Init(void); /* (MISRA C 2004 rule 8.1) */
 
@@ -78,21 +143,41 @@ void MX_FREERTOS_Init(void) {
   /* add mutexes, ... */
   /* USER CODE END RTOS_MUTEX */
 
+  /* Create the semaphores(s) */
+  /* creation of SPI_Sem */
+  SPI_SemHandle = osSemaphoreNew(1, 0, &SPI_Sem_attributes);
+
   /* USER CODE BEGIN RTOS_SEMAPHORES */
-  /* add semaphores, ... */
+
+  // Receive SPI data from Pi for throttle data
+  HAL_SPI_Slave_Receive_IT(hspi1, spiRxBuf, SPI_FRAME_LEN);
+
   /* USER CODE END RTOS_SEMAPHORES */
 
   /* USER CODE BEGIN RTOS_TIMERS */
   /* start timers, add new ones, ... */
   /* USER CODE END RTOS_TIMERS */
 
+  /* Create the queue(s) */
+  /* creation of ThrottleQueue */
+  ThrottleQueueHandle = osMessageQueueNew (10, sizeof(Motion_t), &ThrottleQueue_attributes);
+
   /* USER CODE BEGIN RTOS_QUEUES */
   /* add queues, ... */
   /* USER CODE END RTOS_QUEUES */
 
   /* Create the thread(s) */
-  /* creation of defaultTask */
-  defaultTaskHandle = osThreadNew(StartDefaultTask, NULL, &defaultTask_attributes);
+  /* creation of ControlTask */
+  ControlTaskHandle = osThreadNew(StartControlTask, NULL, &ControlTask_attributes);
+
+  /* creation of MotorTask */
+  MotorTaskHandle = osThreadNew(StartMotorTask, NULL, &MotorTask_attributes);
+
+  /* creation of SPITask */
+  SPITaskHandle = osThreadNew(StartSPITask, NULL, &SPITask_attributes);
+
+  /* creation of IMUTask */
+  IMUTaskHandle = osThreadNew(StartIMUTask, NULL, &IMUTask_attributes);
 
   /* USER CODE BEGIN RTOS_THREADS */
   /* add threads, ... */
@@ -104,22 +189,135 @@ void MX_FREERTOS_Init(void) {
 
 }
 
-/* USER CODE BEGIN Header_StartDefaultTask */
+/* USER CODE BEGIN Header_StartControlTask */
 /**
-  * @brief  Function implementing the defaultTask thread.
+  * @brief  Function implementing the ControlTask thread.
   * @param  argument: Not used
   * @retval None
   */
-/* USER CODE END Header_StartDefaultTask */
-void StartDefaultTask(void *argument)
+/* USER CODE END Header_StartControlTask */
+void StartControlTask(void *argument)
 {
-  /* USER CODE BEGIN StartDefaultTask */
+  /* USER CODE BEGIN StartControlTask */
   /* Infinite loop */
   for(;;)
   {
     osDelay(1);
   }
-  /* USER CODE END StartDefaultTask */
+  /* USER CODE END StartControlTask */
+}
+
+/* USER CODE BEGIN Header_StartMotorTask */
+/**
+* @brief Function implementing the MotorTask thread.
+* @param argument: Not used
+* @retval None
+*/
+/* USER CODE END Header_StartMotorTask */
+void StartMotorTask(void *argument)
+{
+  /* USER CODE BEGIN StartMotorTask */
+
+	uint16_t throttle;
+	int32_t raw_dshot[4];
+	Motion_t motion;
+
+  /* Infinite loop */
+  for(;;)
+  {
+
+	  // Wait for SPI to queue next throttle
+	  osMessageQueueGet(ThrottleQueueHandle, &motion, NULL, osWaitForever);
+
+	  /* Define raw[0] as CH1, raw[1] as CH2, raw[2] as CH3, raw[3] as CH4
+	   * Define CH1 as front-right, CH2 front-left, CH3 back-left, CH4 back-right
+	   * Front and left are +, back and right are -
+	   * Expect values from 0 to 20,000 for each axis
+	   * Based on rigid-body dynamics, absolute differences for roll and pitch
+	   * XY values will be doubly applied (the opposite operation for both opposing motors)
+	   */
+
+	  raw_dshot[0] = motion.vertical * VERT_SENS_MULTIPLIER + (motion.front - motion.side) / XY_SCALER;
+	  raw_dshot[1] = motion.vertical * VERT_SENS_MULTIPLIER + (motion.front + motion.side) / XY_SCALER;
+	  raw_dshot[2] = motion.vertical * VERT_SENS_MULTIPLIER - (motion.front + motion.side) / XY_SCALER;
+	  raw_dshot[3] = motion.vertical * VERT_SENS_MULTIPLIER - (motion.front - motion.side) / XY_SCALER;
+
+	  for (int m = 0; m < 4; m++) {
+		  // Temporary signed int to handle out-of-bound values
+		  int32_t temp = raw_dshot[m];
+
+		  // CRITICAL: Ensure motors don't completely stop spinning
+		  if (temp > MAX_RAW_THROTTLE) temp = MAX_RAW_THROTTLE;
+		  else if (temp < MIN_RAW_THROTTLE) temp = MIN_RAW_THROTTLE;
+
+		  // Scale values from from 253-2047 (~12% is lowest spin)
+		  throttle = (uint16_t)((uint32_t)temp * MAX_DSHOT / MAX_RAW_THROTTLE);
+		  // Add 48 as DShot reserves 0-47 for special functions
+		  throttle += 48;
+
+		  if (throttle > MAX_DSHOT) throttle = MAX_DSHOT;
+
+		  // Build the DShot packet, filling our buffer pointer with the bits
+		  build_dshot(throttle, TELEMETRY_STATE, dshot_buf);
+
+		  // Send off the packet to TIM2 CH[m] via DMA + PWM
+		  dshot_send(dshot_buf, motorChannels[m]);
+
+	  }
+
+
+  }
+  /* USER CODE END StartMotorTask */
+}
+
+/* USER CODE BEGIN Header_StartSPITask */
+/**
+* @brief Function implementing the SPITask thread.
+* @param argument: Not used
+* @retval None
+*/
+/* USER CODE END Header_StartSPITask */
+void StartSPITask(void *argument)
+{
+  /* USER CODE BEGIN StartSPITask */
+  /* Infinite loop */
+  for(;;)
+  {
+	  	 // Wait for ISR to send 4-byte frame through spiRxBuf
+	  osSemaphoreAcquire(SPI_SemHandle, osWaitForever);
+
+	  // Decode the 3 axes (signed 16-bit ints)
+	  // Python Pygame sends the side, then front, and finally vertical
+	  newMotion.side = (int16_t)((spiRxBuf[0] << 8) | spiRxBuf[1]);
+	  newMotion.front = (int16_t)((spiRxBuf[2] << 8) | spiRxBuf[3]);
+	  newMotion.vertical = (int16_t)((spiRxBuf[4] << 8) | spiRxBuf[5]);
+
+	  // Re-arm STM for next transfer
+	  HAL_SPI_Slave_Receive_IT(&hspi1, spiRxBuf, SPI_FRAME_LEN);
+
+	  // Send the struct to ThrottleQueueHandle
+	  // First 0U is priority (unused), second is for timeout (no timeout)
+	  osMessageQueuePut(ThrottleQueueHandle, &newMotion, 0U, 0U);
+  }
+  /* USER CODE END StartSPITask */
+}
+
+/* USER CODE BEGIN Header_StartIMUTask */
+/**
+* @brief Function implementing the IMUTask thread.
+* @param argument: Not used
+* @retval None
+*/
+/* USER CODE END Header_StartIMUTask */
+void StartIMUTask(void *argument)
+{
+  /* USER CODE BEGIN StartIMUTask */
+  /* Infinite loop */
+  for(;;)
+  {
+    osDelay(1);
+  }
+  /* USER CODE END StartIMUTask */
 }
 
 /* Private application code --------------------------------------------------*/

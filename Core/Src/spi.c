@@ -21,6 +21,7 @@
 #include "spi.h"
 
 /* USER CODE BEGIN 0 */
+#include "freertos.h"
 
 /* USER CODE END 0 */
 
@@ -142,5 +143,16 @@ void HAL_SPI_MspDeInit(SPI_HandleTypeDef* spiHandle)
 }
 
 /* USER CODE BEGIN 1 */
+
+/*
+ * Semaphore release function for SPI
+ */
+
+void HAL_SPI_SlaveRxCpltCallback(SPI_HandleTypeDef *hspi) {
+	if (hspi->Instance == SPI1) {
+	osSemaphoreRelease(SPI_SemHandle);
+	}
+}
+
 
 /* USER CODE END 1 */
