@@ -50,7 +50,7 @@ typedef struct {
 // 3 signed ints
 #define SPI_FRAME_LEN 6U
 #define DSHOT_FRAME_LEN DSHOT_BITS
-#define MIN_DSHOT 0U
+#define MIN_DSHOT 48U
 #define MAX_DSHOT 2047U
 #define XY_SCALER 50
 #define VERT_SENS_MULTIPLIER 1
