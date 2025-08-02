@@ -144,7 +144,7 @@ void MX_FREERTOS_Init(void) {
   /* USER CODE END RTOS_MUTEX */
 
   /* Create the semaphores(s) */
-  /* creation of SPI_Sem */
+  // Create SPI semaphore
   SPI_SemHandle = osSemaphoreNew(1, 0, &SPI_Sem_attributes);
 
   /* USER CODE BEGIN RTOS_SEMAPHORES */
@@ -159,8 +159,8 @@ void MX_FREERTOS_Init(void) {
   /* USER CODE END RTOS_TIMERS */
 
   /* Create the queue(s) */
-  /* creation of ThrottleQueue */
-  ThrottleQueueHandle = osMessageQueueNew (10, sizeof(Motion_t), &ThrottleQueue_attributes);
+  // Creation of ThrottleQueueHandle when queue is available
+  ThrottleQueueHandle = osMessageQueueNew (12, sizeof(Motion_t), &ThrottleQueue_attributes);
 
   /* USER CODE BEGIN RTOS_QUEUES */
   /* add queues, ... */
@@ -226,7 +226,7 @@ void StartMotorTask(void *argument)
   for(;;)
   {
 
-	  // Wait for SPI to queue next throttle
+	  // Wait for SPI task to populate queue with next throttle values
 	  osMessageQueueGet(ThrottleQueueHandle, &motion, NULL, osWaitForever);
 
 	  /* Define raw[0] as CH1, raw[1] as CH2, raw[2] as CH3, raw[3] as CH4
@@ -253,7 +253,7 @@ void StartMotorTask(void *argument)
 		  // Scale values from from 253-2047 (~12% is lowest spin)
 		  throttle = (uint16_t)((uint32_t)temp * MAX_DSHOT / MAX_RAW_THROTTLE);
 		  // Add 48 as DShot reserves 0-47 for special functions
-		  throttle += 48;
+		  throttle += MIN_DSHOT;
 
 		  if (throttle > MAX_DSHOT) throttle = MAX_DSHOT;
 
@@ -283,11 +283,12 @@ void StartSPITask(void *argument)
   /* Infinite loop */
   for(;;)
   {
-	  	 // Wait for ISR to send 4-byte frame through spiRxBuf
+	  // Blocks task until SPI_SemHandle flags that spiRxBuf is filled with new data
 	  osSemaphoreAcquire(SPI_SemHandle, osWaitForever);
 
 	  // Decode the 3 axes (signed 16-bit ints)
 	  // Python Pygame sends the side, then front, and finally vertical
+	  // newMotion is just the buffer that holds the SPI data in the queue
 	  newMotion.side = (int16_t)((spiRxBuf[0] << 8) | spiRxBuf[1]);
 	  newMotion.front = (int16_t)((spiRxBuf[2] << 8) | spiRxBuf[3]);
 	  newMotion.vertical = (int16_t)((spiRxBuf[4] << 8) | spiRxBuf[5]);

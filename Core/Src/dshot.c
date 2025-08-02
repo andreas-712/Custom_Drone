@@ -4,15 +4,8 @@
 
 #include "dshot.h"
 
-// Lookup array to iterate through motors
-static const uint32_t motorChannels[4] = {
-	TIM_CHANNEL_1,
-	TIM_CHANNEL_2,
-	TIM_CHANNEL_3,
-	TIM_CHANNEL_4,
-};
 
-
+// Building the DShot packet with higher-level data
 void build_dshot(uint16_t throttle, uint8_t telem, uint16_t *buf) {
 	// Build 12 bits of the packet, first with throttle and telemetry state bit
 	// Bits [11:1] are throttle, shift left, then OR with a masked telemetry state bit
