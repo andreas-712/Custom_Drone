@@ -47,11 +47,12 @@ typedef struct {
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
 
-// 3 signed ints
+// Unsigned
 #define SPI_FRAME_LEN 6U
 #define DSHOT_FRAME_LEN DSHOT_BITS
 #define MIN_DSHOT 48U
 #define MAX_DSHOT 2047U
+// Signed
 #define XY_SCALER 50
 #define VERT_SENS_MULTIPLIER 1
 #define MIN_RAW_THROTTLE 2000
@@ -67,9 +68,13 @@ typedef struct {
 /* Private variables ---------------------------------------------------------*/
 /* USER CODE BEGIN Variables */
 
+// Loads SPI data into this buffer
 static uint8_t spiRxBuf[SPI_FRAME_LEN];
+// Loads DShot data into this buffer
 static uint16_t dshot_buf[DSHOT_FRAME_LEN];
+// Processes and stores SPI data, then gets pushed to queue
 static Motion_t newMotion;
+// PWM data channels for motors
 static const uint32_t motorChannels[4] = {
 		TIM_CHANNEL_1,
 		TIM_CHANNEL_2,
@@ -231,14 +236,14 @@ void StartMotorTask(void *argument)
 
 	  /* Define raw[0] as CH1, raw[1] as CH2, raw[2] as CH3, raw[3] as CH4
 	   * Define CH1 as front-right, CH2 front-left, CH3 back-left, CH4 back-right
-	   * Front and left are +, back and right are -
-	   * Expect values from 0 to 20,000 for each axis
-	   * Based on rigid-body dynamics, absolute differences for roll and pitch
+	   * Back and left are +, front and right are -
+	   * Expect values from -10,000 to 10,000 for 2D planar motion, 0 to 20,000 for vertical motion
+	   * Based on rigid-body dynamics, constant differences for roll and pitch
 	   * XY values will be doubly applied (the opposite operation for both opposing motors)
 	   */
 
-	  raw_dshot[0] = motion.vertical * VERT_SENS_MULTIPLIER + (motion.front - motion.side) / XY_SCALER;
-	  raw_dshot[1] = motion.vertical * VERT_SENS_MULTIPLIER + (motion.front + motion.side) / XY_SCALER;
+	  raw_dshot[0] = motion.vertical * VERT_SENS_MULTIPLIER + (motion.front + motion.side) / XY_SCALER;
+	  raw_dshot[1] = motion.vertical * VERT_SENS_MULTIPLIER + (motion.front - motion.side) / XY_SCALER;
 	  raw_dshot[2] = motion.vertical * VERT_SENS_MULTIPLIER - (motion.front + motion.side) / XY_SCALER;
 	  raw_dshot[3] = motion.vertical * VERT_SENS_MULTIPLIER - (motion.front - motion.side) / XY_SCALER;
 
