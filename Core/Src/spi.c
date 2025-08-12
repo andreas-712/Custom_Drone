@@ -21,7 +21,8 @@
 #include "spi.h"
 
 /* USER CODE BEGIN 0 */
-#include "freertos.h"
+extern osSemaphoreId_t SPI_SemHandle;
+#include "cmsis_os2.h"
 
 /* USER CODE END 0 */
 

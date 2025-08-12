@@ -21,13 +21,14 @@
 #include "FreeRTOS.h"
 #include "task.h"
 #include "main.h"
-#include "cmsis_os.h"
+#include "cmsis_os2.h"
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 
 #include "dshot.h"
 #include "spi.h"
+#include "i2c.h"
 #include <stdint.h>
 
 /* USER CODE END Includes */
@@ -35,12 +36,20 @@
 /* Private typedef -----------------------------------------------------------*/
 /* USER CODE BEGIN PTD */
 
-// Motion types that will be received over SPI
+// Motion types that will be received over SPI (from Pi joystick script)
 typedef struct {
 	int16_t front;
 	int16_t side;
 	int16_t vertical;
-}; Motion_t;
+} Motion_t;
+
+// Motion types that will be received over I2C (from IMU)
+typedef struct {
+	int16_t ax;
+	int16_t ay;
+	int16_t az;
+} Accel_t;
+
 
 /* USER CODE END PTD */
 
@@ -57,7 +66,20 @@ typedef struct {
 #define VERT_SENS_MULTIPLIER 1
 #define MIN_RAW_THROTTLE 2000
 #define MAX_RAW_THROTTLE 20000
-
+// IMU defines
+// IMU address
+#define MPU6050_ADDR (0x68 << 1)
+#define REG_ACCEL_XOUT_H 0x3B
+// Each axis has dir of length 2, so 6 reads x, y, z accel
+#define IMU_RX_LEN 6
+// Idle time
+#define IDLE_TIME_THRESHOLD 500U
+// LSB to accel
+#define ACCEL_LSB_PER_G 16384.0f
+// In m/s^2
+#define ACCEL_MIN_DIFF 0.3f
+#define G_TO_MS2 9.80665f
+#define SCALER_STEP_RAW 10
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -68,6 +90,12 @@ typedef struct {
 /* Private variables ---------------------------------------------------------*/
 /* USER CODE BEGIN Variables */
 
+// Make a timer, keeping track of last unique input time
+volatile uint32_t lastInputTime = 0;
+// Initilialize scaler value
+static int32_t scalerVal = 0;
+// Loads IMU data into this buffer
+static uint8_t imuRxBuf[IMU_RX_LEN];
 // Loads SPI data into this buffer
 static uint8_t spiRxBuf[SPI_FRAME_LEN];
 // Loads DShot data into this buffer
@@ -116,10 +144,20 @@ osMessageQueueId_t ThrottleQueueHandle;
 const osMessageQueueAttr_t ThrottleQueue_attributes = {
   .name = "ThrottleQueue"
 };
+/* Definitions for IMU_Queue */
+osMessageQueueId_t IMU_QueueHandle;
+const osMessageQueueAttr_t IMU_Queue_attributes = {
+  .name = "IMU_Queue"
+};
 /* Definitions for SPI_Sem */
 osSemaphoreId_t SPI_SemHandle;
 const osSemaphoreAttr_t SPI_Sem_attributes = {
   .name = "SPI_Sem"
+};
+/* Definitions for IMU_Sem */
+osSemaphoreId_t IMU_SemHandle;
+const osSemaphoreAttr_t IMU_Sem_attributes = {
+  .name = "IMU_Sem"
 };
 
 /* Private function prototypes -----------------------------------------------*/
@@ -149,8 +187,11 @@ void MX_FREERTOS_Init(void) {
   /* USER CODE END RTOS_MUTEX */
 
   /* Create the semaphores(s) */
-  // Create SPI semaphore
+  /* creation of SPI_Sem */
   SPI_SemHandle = osSemaphoreNew(1, 0, &SPI_Sem_attributes);
+
+  /* creation of IMU_Sem */
+  IMU_SemHandle = osSemaphoreNew(1, 0, &IMU_Sem_attributes);
 
   /* USER CODE BEGIN RTOS_SEMAPHORES */
 
@@ -164,8 +205,12 @@ void MX_FREERTOS_Init(void) {
   /* USER CODE END RTOS_TIMERS */
 
   /* Create the queue(s) */
-  // Creation of ThrottleQueueHandle when queue is available
-  ThrottleQueueHandle = osMessageQueueNew (12, sizeof(Motion_t), &ThrottleQueue_attributes);
+  /* creation of ThrottleQueue */
+  ThrottleQueueHandle = osMessageQueueNew (10, sizeof(uint16_t), &ThrottleQueue_attributes);
+
+  /* creation of IMU_Queue */
+  // Hold up to 6, in case I decide to add gyro measurements too
+  IMU_QueueHandle = osMessageQueueNew (6, sizeof(uint16_t), &IMU_Queue_attributes);
 
   /* USER CODE BEGIN RTOS_QUEUES */
   /* add queues, ... */
@@ -226,6 +271,7 @@ void StartMotorTask(void *argument)
 	uint16_t throttle;
 	int32_t raw_dshot[4];
 	Motion_t motion;
+	uint32_t lastLoopTick;
 
   /* Infinite loop */
   for(;;)
@@ -233,6 +279,29 @@ void StartMotorTask(void *argument)
 
 	  // Wait for SPI task to populate queue with next throttle values
 	  osMessageQueueGet(ThrottleQueueHandle, &motion, NULL, osWaitForever);
+
+	  lastLoopTick = osKernelGetTickCount();
+
+	  // Log the time difference between non-zero motor inputs
+	  if (motion.side != 0 || motion.front != 0 || motion.vertical != 10000) {
+	  	lastInputTime = lastLoopTick;
+	  }
+
+	  // Check whether accel is + or -, and change scaler to compensate
+	  // Do this ONLY while controller is idle
+	  if ((lastLoopTick - lastInputTime) > IDLE_TIME_THRESHOLD) {
+	      Accel_t accels;
+
+	      // Ensure we have an IMU reading ready
+	      if (osMessageQueueGet(IMUQueueHandle, &accels, NULL, 0) == osOK) {
+	          // Center around 1g
+	    	  float accel_ms2 = ((float)accels.az / ACCEL_LSB_PER_G) * G_TO_MS2;
+
+	          // If reading is > 9.80665 by > 0.3 m/s^2, reduce lift. If < 9.80665 by > 0.3m/s^2, increase lift
+	          if (accel_ms2 > 9.80665f + ACCEL_MIN_DIFF) scalerVal -= SCALER_STEP_RAW;
+	          else if (accel_ms2 < 9.80665f - ACCEL_MIN_DIFF) scalerVal += SCALER_STEP_RAW;
+	      }
+	  }
 
 	  /* Define raw[0] as CH1, raw[1] as CH2, raw[2] as CH3, raw[3] as CH4
 	   * Define CH1 as front-right, CH2 front-left, CH3 back-left, CH4 back-right
@@ -242,10 +311,10 @@ void StartMotorTask(void *argument)
 	   * XY values will be doubly applied (the opposite operation for both opposing motors)
 	   */
 
-	  raw_dshot[0] = motion.vertical * VERT_SENS_MULTIPLIER + (motion.front + motion.side) / XY_SCALER;
-	  raw_dshot[1] = motion.vertical * VERT_SENS_MULTIPLIER + (motion.front - motion.side) / XY_SCALER;
-	  raw_dshot[2] = motion.vertical * VERT_SENS_MULTIPLIER - (motion.front + motion.side) / XY_SCALER;
-	  raw_dshot[3] = motion.vertical * VERT_SENS_MULTIPLIER - (motion.front - motion.side) / XY_SCALER;
+	  raw_dshot[0] = motion.vertical * VERT_SENS_MULTIPLIER + scalerVal + (motion.front + motion.side) / XY_SCALER;
+	  raw_dshot[1] = motion.vertical * VERT_SENS_MULTIPLIER + scalerVal + (motion.front - motion.side) / XY_SCALER;
+	  raw_dshot[2] = motion.vertical * VERT_SENS_MULTIPLIER + scalerVal - (motion.front + motion.side) / XY_SCALER;
+	  raw_dshot[3] = motion.vertical * VERT_SENS_MULTIPLIER + scalerVal - (motion.front - motion.side) / XY_SCALER;
 
 	  for (int m = 0; m < 4; m++) {
 		  // Temporary signed int to handle out-of-bound values
@@ -260,6 +329,7 @@ void StartMotorTask(void *argument)
 		  // Add 48 as DShot reserves 0-47 for special functions
 		  throttle += MIN_DSHOT;
 
+		  // Ensure throttle is below max Dshot
 		  if (throttle > MAX_DSHOT) throttle = MAX_DSHOT;
 
 		  // Build the DShot packet, filling our buffer pointer with the bits
@@ -318,11 +388,54 @@ void StartSPITask(void *argument)
 void StartIMUTask(void *argument)
 {
   /* USER CODE BEGIN StartIMUTask */
+
+	// Prime first DMA read
+	HAL_I2C_Mem_Read_DMA(
+		&hi2c1,
+	    MPU6050_ADDR,
+	    REG_ACCEL_XOUT_H,
+		I2C_MEMADD_SIZE_8BIT,
+		imuRxBuf,
+		IMU_RX_LEN
+		);
+
   /* Infinite loop */
   for(;;)
   {
-    osDelay(1);
+	  // Wait for IMU data to arrive
+	  osSemaphoreAcquire(IMU_SemHandle, osWaitForever);
+
+	  // Invalidate D-cache
+	  uintptr_t start  = (uintptr_t)imuRxBuf;
+	  uintptr_t end    = start + IMU_RX_LEN;
+	  uintptr_t astart = start & ~31U;
+	  uintptr_t aend   = (end + 31U) & ~31U;
+
+	  // Clear cache to avoid serving old data
+	  SCB_InvalidateDCache_by_Addr((void*)astart, (int32_t)(aend - astart));
+
+
+	  Accel_t aVal;
+
+	  // Store acceleration data in aVal
+	  aVal.x = (int16_t)((imuRxBuf[0] << 8) | imuRxBuf[1]);
+	  aVal.y = (int16_t)((imuRxBuf[2] << 8) | imuRxBuf[3]);
+	  aVal.z = (int16_t)((imuRxBuf[4] << 8) | imuRxBuf[5]);
+
+	  // Add data to the IMU queue
+	  osMessageQueuePut(IMU_QueueHandle, &aVal, 0U, 0U);
+
+	  // Re-arm I2C to read
+	  HAL_I2C_Mem_Read_DMA(
+	  		&hi2c1,
+	  	    MPU6050_ADDR,
+	  	    REG_ACCEL_XOUT_H,
+	  		I2C_MEMADD_SIZE_8BIT,
+	  		imuRxBuf,
+	  		IMU_RX_LEN
+	  		);
   }
+
   /* USER CODE END StartIMUTask */
 }
 

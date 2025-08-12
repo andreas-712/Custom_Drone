@@ -65,12 +65,6 @@ void Error_Handler(void);
 #define TIM2_PWM3_GPIO_Port GPIOA
 #define TIM2_PWM4_Pin GPIO_PIN_3
 #define TIM2_PWM4_GPIO_Port GPIOA
-#define IN_Pi_to_STM_Pin GPIO_PIN_4
-#define IN_Pi_to_STM_GPIO_Port GPIOC
-#define OUT_STM_to_Pi_Pin GPIO_PIN_5
-#define OUT_STM_to_Pi_GPIO_Port GPIOC
-#define TIM4_CH1_Autofloat_Pin GPIO_PIN_12
-#define TIM4_CH1_Autofloat_GPIO_Port GPIOD
 
 /* USER CODE BEGIN Private defines */
 
