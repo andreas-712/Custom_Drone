@@ -36,42 +36,19 @@
 /* Private typedef -----------------------------------------------------------*/
 /* USER CODE BEGIN PTD */
 
-// Motion types that will be received over SPI (from Pi joystick script)
-typedef struct {
-	int16_t front;
-	int16_t side;
-	int16_t vertical;
-} Motion_t;
-
-// Motion types that will be received over I2C (from IMU)
-typedef struct {
-	int16_t ax;
-	int16_t ay;
-	int16_t az;
-} Accel_t;
-
 
 /* USER CODE END PTD */
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
 
-// Unsigned
-#define SPI_FRAME_LEN 6U
+// DShot redefine (for clarity)
 #define DSHOT_FRAME_LEN DSHOT_BITS
-#define MIN_DSHOT 48U
-#define MAX_DSHOT 2047U
 // Signed
 #define XY_SCALER 50
 #define VERT_SENS_MULTIPLIER 1
 #define MIN_RAW_THROTTLE 2000
 #define MAX_RAW_THROTTLE 20000
-// IMU defines
-// IMU address
-#define MPU6050_ADDR (0x68 << 1)
-#define REG_ACCEL_XOUT_H 0x3B
-// Each axis has dir of length 2, so 6 reads x, y, z accel
-#define IMU_RX_LEN 6
 // Idle time
 #define IDLE_TIME_THRESHOLD 500U
 // LSB to accel
@@ -95,9 +72,9 @@ volatile uint32_t lastInputTime = 0;
 // Initilialize scaler value
 static int32_t scalerVal = 0;
 // Loads IMU data into this buffer
-static uint8_t imuRxBuf[IMU_RX_LEN];
+uint8_t imuRxBuf[IMU_RX_LEN];
 // Loads SPI data into this buffer
-static uint8_t spiRxBuf[SPI_FRAME_LEN];
+uint8_t spiRxBuf[SPI_FRAME_LEN];
 // Loads DShot data into this buffer
 static uint16_t dshot_buf[DSHOT_FRAME_LEN];
 // Processes and stores SPI data, then gets pushed to queue
@@ -196,7 +173,7 @@ void MX_FREERTOS_Init(void) {
   /* USER CODE BEGIN RTOS_SEMAPHORES */
 
   // Receive SPI data from Pi for throttle data
-  HAL_SPI_Slave_Receive_IT(hspi1, spiRxBuf, SPI_FRAME_LEN);
+  HAL_SPI_Slave_Receive_IT(&hspi1, spiRxBuf, SPI_FRAME_LEN);
 
   /* USER CODE END RTOS_SEMAPHORES */
 
@@ -206,11 +183,11 @@ void MX_FREERTOS_Init(void) {
 
   /* Create the queue(s) */
   /* creation of ThrottleQueue */
-  ThrottleQueueHandle = osMessageQueueNew (10, sizeof(uint16_t), &ThrottleQueue_attributes);
+  ThrottleQueueHandle = osMessageQueueNew (10, sizeof(Motion_t), &ThrottleQueue_attributes);
 
   /* creation of IMU_Queue */
   // Hold up to 6, in case I decide to add gyro measurements too
-  IMU_QueueHandle = osMessageQueueNew (6, sizeof(uint16_t), &IMU_Queue_attributes);
+  IMU_QueueHandle = osMessageQueueNew (6, sizeof(Accel_t), &IMU_Queue_attributes);
 
   /* USER CODE BEGIN RTOS_QUEUES */
   /* add queues, ... */
@@ -293,7 +270,7 @@ void StartMotorTask(void *argument)
 	      Accel_t accels;
 
 	      // Ensure we have an IMU reading ready
-	      if (osMessageQueueGet(IMUQueueHandle, &accels, NULL, 0) == osOK) {
+	      if (osMessageQueueGet(IMU_QueueHandle, &accels, NULL, 0) == osOK) {
 	          // Center around 1g
 	    	  float accel_ms2 = ((float)accels.az / ACCEL_LSB_PER_G) * G_TO_MS2;
 
@@ -418,12 +395,20 @@ void StartIMUTask(void *argument)
 	  Accel_t aVal;
 
 	  // Store acceleration data in aVal
-	  aVal.x = (int16_t)((imuRxBuf[0] << 8) | imuRxBuf[1]);
-	  aVal.y = (int16_t)((imuRxBuf[2] << 8) | imuRxBuf[3]);
-	  aVal.z = (int16_t)((imuRxBuf[4] << 8) | imuRxBuf[5]);
+	  aVal.ax = (int16_t)((imuRxBuf[0] << 8) | imuRxBuf[1]);
+	  aVal.ay = (int16_t)((imuRxBuf[2] << 8) | imuRxBuf[3]);
+	  aVal.az = (int16_t)((imuRxBuf[4] << 8) | imuRxBuf[5]);
 
-	  // Add data to the IMU queue
-	  osMessageQueuePut(IMU_QueueHandle, &aVal, 0U, 0U);
+	  // Add data to the IMU queue, pushing out old data if queue is full
+	  osStatus_t st = osMessageQueuePut(IMU_QueueHandle, &aVal, 0U, 0U);
+	  if (st == osErrorResource) {
+	      Accel_t dump;
+	      // Pop oldest data
+	      (void)osMessageQueueGet(IMU_QueueHandle, &dump, NULL, 0U);
+	      // Push newest data
+	      (void)osMessageQueuePut(IMU_QueueHandle, &aVal, 0U, 0U);
+	  }
+
 
 	  // Re-arm I2C to read
 	  HAL_I2C_Mem_Read_DMA(

@@ -21,8 +21,8 @@
 #include "spi.h"
 
 /* USER CODE BEGIN 0 */
-extern osSemaphoreId_t SPI_SemHandle;
 #include "cmsis_os2.h"
+extern osSemaphoreId_t SPI_SemHandle;
 
 /* USER CODE END 0 */
 
@@ -146,11 +146,17 @@ void HAL_SPI_MspDeInit(SPI_HandleTypeDef* spiHandle)
 /* USER CODE BEGIN 1 */
 
 // Semaphore release function, for when SPI finishes transaction
-void HAL_SPI_SlaveRxCpltCallback(SPI_HandleTypeDef *hspi) {
+void HAL_SPI_RxCpltCallback(SPI_HandleTypeDef *hspi) {
 	if (hspi->Instance == SPI1) {
-	osSemaphoreRelease(SPI_SemHandle);
+		osSemaphoreRelease(SPI_SemHandle);
 	}
 }
 
+void HAL_SPI_ErrorCallback(SPI_HandleTypeDef *hspi) {
+  if (hspi->Instance == SPI1) {
+    // Re-arm Rx to eventually receive new data
+    (void)HAL_SPI_Slave_Receive_IT(hspi, spiRxBuf, SPI_FRAME_LEN);
+  }
+}
 
 /* USER CODE END 1 */

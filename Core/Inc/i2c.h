@@ -29,12 +29,27 @@ extern "C" {
 #include "main.h"
 
 /* USER CODE BEGIN Includes */
-
+#include <stdint.h>
 /* USER CODE END Includes */
 
-extern I2C_HandleTypeDef hi2c1;
-
 /* USER CODE BEGIN Private defines */
+
+// MPU6050 IMU I2C address
+#define MPU6050_ADDR (0x68U << 1)
+#define REG_ACCEL_XOUT_H 0x3B
+// Only accels (each axis is 2 bytes)
+#define IMU_RX_LEN 6U
+
+extern I2C_HandleTypeDef hi2c1;
+// Buffer, so i2c.c can access when re-arming on error
+extern uint8_t imuRxBuf[IMU_RX_LEN];
+
+// Motion types that will be received over I2C (from IMU)
+typedef struct {
+	int16_t ax;
+	int16_t ay;
+	int16_t az;
+} Accel_t;
 
 /* USER CODE END Private defines */
 

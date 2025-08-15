@@ -13,6 +13,8 @@
 #define TIM2_ARR 666U
 // No telemetry data for our ESC
 #define TELEMETRY_STATE 0U
+#define MIN_DSHOT 48U
+#define MAX_DSHOT 2047U
 
 /*
  * Function prototypes
@@ -24,5 +26,4 @@ void build_dshot(uint16_t throttle, uint8_t telem, uint16_t *buf);
 // Sending DShot packets to ESC over DMA
 void dshot_send(uint16_t *buf, uint32_t channel);
 
-// For DSHOT_H
-#endif
+#endif /* DSHOT_H */

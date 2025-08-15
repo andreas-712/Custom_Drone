@@ -29,13 +29,24 @@ extern "C" {
 #include "main.h"
 
 /* USER CODE BEGIN Includes */
-
+#include <stdint.h>
 /* USER CODE END Includes */
-
-extern SPI_HandleTypeDef hspi1;
 
 /* USER CODE BEGIN Private defines */
 
+// 3 joystick inputs, 2 bytes per axis
+#define SPI_FRAME_LEN 6U
+
+extern SPI_HandleTypeDef hspi1;
+// So spi.c can access the buffer
+extern uint8_t spiRxBuf[SPI_FRAME_LEN];
+
+// Motion types that will be received over SPI (from Pi joystick script)
+typedef struct {
+	int16_t front;
+	int16_t side;
+	int16_t vertical;
+} Motion_t;
 /* USER CODE END Private defines */
 
 void MX_SPI1_Init(void);

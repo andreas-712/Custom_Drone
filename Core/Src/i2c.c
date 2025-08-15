@@ -177,4 +177,16 @@ void HAL_I2C_MemRxCpltCallback(I2C_HandleTypeDef *hi2c) {
 		osSemaphoreRelease(IMU_SemHandle);
 	}
 }
+
+void HAL_I2C_ErrorCallback(I2C_HandleTypeDef *hi2c) {
+	if (hi2c->Instance == I2C1) {
+		(void)HAL_I2C_Mem_Read_DMA(
+				hi2c,
+				MPU6050_ADDR,
+				REG_ACCEL_XOUT_H,
+				I2C_MEMADD_SIZE_8BIT,
+				imuRxBuf,
+				IMU_RX_LEN);
+	}
+}
 /* USER CODE END 1 */
