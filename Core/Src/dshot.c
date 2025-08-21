@@ -3,14 +3,14 @@
  */
 
 #include "dshot.h"
+#include "tim.h"
 
 
 // Building the DShot packet with higher-level data
 void build_dshot(uint16_t throttle, uint8_t telem, uint16_t *buf) {
 	// Build 12 bits of the packet, first with throttle and telemetry state bit
 	// Bits [11:1] are throttle, shift left, then OR with a masked telemetry state bit
-	unit16_t pack = ((throttle << 1) | (telem & 0x1));
-
+	uint16_t pack = ((throttle << 1) | (telem & 0x1));
 
 	// Compute the 4-bit CRC with the 12 control bits
 	uint8_t crc = 0;

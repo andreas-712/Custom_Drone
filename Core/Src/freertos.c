@@ -173,7 +173,7 @@ void MX_FREERTOS_Init(void) {
   /* USER CODE BEGIN RTOS_SEMAPHORES */
 
   // Receive SPI data from Pi for throttle data
-  HAL_SPI_Slave_Receive_IT(&hspi1, spiRxBuf, SPI_FRAME_LEN);
+  HAL_SPI_Receive_IT(&hspi1, spiRxBuf, SPI_FRAME_LEN);
 
   /* USER CODE END RTOS_SEMAPHORES */
 
@@ -346,7 +346,7 @@ void StartSPITask(void *argument)
 	  newMotion.vertical = (int16_t)((spiRxBuf[4] << 8) | spiRxBuf[5]);
 
 	  // Re-arm STM for next transfer
-	  HAL_SPI_Slave_Receive_IT(&hspi1, spiRxBuf, SPI_FRAME_LEN);
+	  HAL_SPI_Receive_IT(&hspi1, spiRxBuf, SPI_FRAME_LEN);
 
 	  // Send the struct to ThrottleQueueHandle
 	  // First 0U is priority (unused), second is for timeout (no timeout)
