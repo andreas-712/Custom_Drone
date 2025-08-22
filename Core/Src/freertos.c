@@ -282,16 +282,16 @@ void StartMotorTask(void *argument)
 
 	  /* Define raw[0] as CH1, raw[1] as CH2, raw[2] as CH3, raw[3] as CH4
 	   * Define CH1 as front-right, CH2 front-left, CH3 back-left, CH4 back-right
-	   * Back and left are +, front and right are -
+	   * Back and right are +, front and left are -
 	   * Expect values from -10,000 to 10,000 for 2D planar motion, 0 to 20,000 for vertical motion
 	   * Based on rigid-body dynamics, constant differences for roll and pitch
 	   * XY values will be doubly applied (the opposite operation for both opposing motors)
 	   */
 
-	  raw_dshot[0] = motion.vertical * VERT_SENS_MULTIPLIER + scalerVal + (motion.front + motion.side) / XY_SCALER;
-	  raw_dshot[1] = motion.vertical * VERT_SENS_MULTIPLIER + scalerVal + (motion.front - motion.side) / XY_SCALER;
-	  raw_dshot[2] = motion.vertical * VERT_SENS_MULTIPLIER + scalerVal - (motion.front + motion.side) / XY_SCALER;
-	  raw_dshot[3] = motion.vertical * VERT_SENS_MULTIPLIER + scalerVal - (motion.front - motion.side) / XY_SCALER;
+	  raw_dshot[0] = motion.vertical * VERT_SENS_MULTIPLIER + scalerVal + (motion.front - motion.side) / XY_SCALER;
+	  raw_dshot[1] = motion.vertical * VERT_SENS_MULTIPLIER + scalerVal + (motion.front + motion.side) / XY_SCALER;
+	  raw_dshot[2] = motion.vertical * VERT_SENS_MULTIPLIER + scalerVal - (motion.front - motion.side) / XY_SCALER;
+	  raw_dshot[3] = motion.vertical * VERT_SENS_MULTIPLIER + scalerVal - (motion.front + motion.side) / XY_SCALER;
 
 	  for (int m = 0; m < 4; m++) {
 		  // Temporary signed int to handle out-of-bound values
