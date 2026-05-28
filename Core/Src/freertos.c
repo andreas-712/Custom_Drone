@@ -30,33 +30,50 @@
 #include "spi.h"
 #include "i2c.h"
 #include <stdint.h>
+#include <stdbool.h>
 
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
 /* USER CODE BEGIN PTD */
 
+typedef enum {
+	DRONE_DISARMED,
+	DRONE_ARMING,
+	DRONE_ARMED,
+	DRONE_DISARMING
+} DroneState_t;
 
 /* USER CODE END PTD */
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
 
-// DShot redefine (for clarity)
+// Controller
 #define DSHOT_FRAME_LEN DSHOT_BITS
-// Signed
 #define XY_SCALER 50
 #define VERT_SENS_MULTIPLIER 1
 #define MIN_RAW_THROTTLE 2000
 #define MAX_RAW_THROTTLE 20000
-// Idle time
 #define IDLE_TIME_THRESHOLD 500U
-// LSB to accel
-#define ACCEL_LSB_PER_G 16384.0f
-// In m/s^2
+
+// IMU
+#define ACCEL_LSB_PER_G 16384.0f // LSB to m/s^2
 #define ACCEL_MIN_DIFF 0.3f
 #define G_TO_MS2 9.80665f
 #define SCALER_STEP_RAW 10
+
+// State transition signals
+#define DISARM_VALUE -30000
+#define ARM_VALUE 30000
+
+// State constraints and parameters
+#define COMMAND_HOLD_TIME_MS 500U
+#define ARMING_RAMP_TIME_MS 1000U
+#define DISARMING_RAMP_TIME_MS 1000U
+#define JOYSTICK_REST_VALUE 10000
+#define ARMING_RAW_THROTTLE MIN_RAW_THROTTLE
+
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -86,6 +103,7 @@ static const uint32_t motorChannels[4] = {
 		TIM_CHANNEL_3,
 		TIM_CHANNEL_4
 };
+
 
 /* USER CODE END Variables */
 /* Definitions for ControlTask */
@@ -139,6 +157,12 @@ const osSemaphoreAttr_t IMU_Sem_attributes = {
 
 /* Private function prototypes -----------------------------------------------*/
 /* USER CODE BEGIN FunctionPrototypes */
+
+static bool is_command_packet(const Motion_t *motion, int16_t commandValue);
+static uint16_t raw_to_dshot(int32_t raw);
+static int32_t ramp_raw_value(int32_t start, int32_t end, uint32_t elapsed, uint32_t duration);
+static void send_all_motors_dshot(uint16_t throttle);
+static void send_all_motors_raw(int32_t raw);
 
 /* USER CODE END FunctionPrototypes */
 
@@ -248,7 +272,18 @@ void StartMotorTask(void *argument)
 	uint16_t throttle;
 	int32_t raw_dshot[4];
 	Motion_t motion;
+	Motion_t lastValidMotion = {
+		.front = 0,
+		.side = 0,
+		.vertical = JOYSTICK_REST_VALUE
+	};
+	DroneState_t droneState = DRONE_DISARMED;
 	uint32_t lastLoopTick;
+	uint32_t armHoldStartTick = 0U;
+	uint32_t disarmHoldStartTick = 0U;
+	uint32_t transitionStartTick = 0U;
+	int32_t lastMotorRaw[4] = {0, 0, 0, 0};
+	int32_t disarmStartRaw[4] = {0, 0, 0, 0};
 
   /* Infinite loop */
   for(;;)
@@ -259,8 +294,87 @@ void StartMotorTask(void *argument)
 
 	  lastLoopTick = osKernelGetTickCount();
 
+	  bool armCommand = is_command_packet(&motion, ARM_VALUE);
+	  bool disarmCommand = is_command_packet(&motion, DISARM_VALUE);
+
+	  if (!armCommand) armHoldStartTick = 0U;
+	  if (!disarmCommand) disarmHoldStartTick = 0U;
+
+	  if (!armCommand && !disarmCommand) {
+		  lastValidMotion = motion;
+	  }
+
+	  switch (droneState) {
+	  case DRONE_DISARMED:
+		  send_all_motors_dshot(0U); // 0 sends disarm command in DShot
+
+		  if (armCommand) {
+			  if (armHoldStartTick == 0U) armHoldStartTick = lastLoopTick;
+
+			  if ((lastLoopTick - armHoldStartTick) >= COMMAND_HOLD_TIME_MS) {
+				  droneState = DRONE_ARMING;
+				  transitionStartTick = lastLoopTick;
+			  }
+		  }
+		  continue;
+
+	  case DRONE_ARMING: {
+		  uint32_t elapsed = lastLoopTick - transitionStartTick;
+		  int32_t raw = ramp_raw_value(0, ARMING_RAW_THROTTLE, elapsed, ARMING_RAMP_TIME_MS);
+
+		  send_all_motors_raw(raw);
+
+		  if (disarmCommand) {
+			  droneState = DRONE_DISARMED;
+			  continue;
+		  }
+
+		  if (elapsed >= ARMING_RAMP_TIME_MS) {
+			  droneState = DRONE_ARMED;
+		  }
+		  continue;
+	  }
+
+	  case DRONE_ARMED:
+		  if (disarmCommand) {
+			  if (disarmHoldStartTick == 0U) disarmHoldStartTick = lastLoopTick;
+
+			  if ((lastLoopTick - disarmHoldStartTick) >= COMMAND_HOLD_TIME_MS) {
+				  for (int m = 0; m < 4; m++) {
+					  disarmStartRaw[m] = lastMotorRaw[m];
+				  }
+
+				  droneState = DRONE_DISARMING;
+				  transitionStartTick = lastLoopTick;
+				  continue;
+			  }
+
+			  motion = lastValidMotion;
+		  } else if (armCommand) {
+			  motion = lastValidMotion;
+		  }
+		  break;
+
+	  case DRONE_DISARMING: {
+		  uint32_t elapsed = lastLoopTick - transitionStartTick;
+
+		  for (int m = 0; m < 4; m++) {
+			  int32_t raw = ramp_raw_value(disarmStartRaw[m], 0, elapsed, DISARMING_RAMP_TIME_MS);
+			  uint16_t rampThrottle = raw_to_dshot(raw);
+
+			  build_dshot(rampThrottle, TELEMETRY_STATE, dshot_buf);
+			  dshot_send(dshot_buf, motorChannels[m]);
+		  }
+
+		  if (elapsed >= DISARMING_RAMP_TIME_MS) {
+			  droneState = DRONE_DISARMED;
+		  }
+		  continue;
+	  }
+	  }
+
 	  // Log the time difference between non-zero motor inputs
-	  if (motion.side != 0 || motion.front != 0 || motion.vertical != 10000) {
+	  if (motion.side != 0 || motion.front != 0 || motion.vertical != JOYSTICK_REST_VALUE) {
 	  	lastInputTime = lastLoopTick;
 	  }
 
@@ -297,17 +411,12 @@ void StartMotorTask(void *argument)
 		  // Temporary signed int to handle out-of-bound values
 		  int32_t temp = raw_dshot[m];
 
-		  // CRITICAL: Ensure motors don't completely stop spinning
+		  // CRITICAL: Ensure motors don't completely stop spinning when armed
 		  if (temp > MAX_RAW_THROTTLE) temp = MAX_RAW_THROTTLE;
 		  else if (temp < MIN_RAW_THROTTLE) temp = MIN_RAW_THROTTLE;
 
-		  // Scale values from from 253-2047 (~12% is lowest spin)
-		  throttle = (uint16_t)((uint32_t)temp * MAX_DSHOT / MAX_RAW_THROTTLE);
-		  // Add 48 as DShot reserves 0-47 for special functions
-		  throttle += MIN_DSHOT;
-
-		  // Ensure throttle is below max Dshot
-		  if (throttle > MAX_DSHOT) throttle = MAX_DSHOT;
+		  lastMotorRaw[m] = temp;
+		  throttle = raw_to_dshot(temp);
 
 		  // Build the DShot packet, filling our buffer pointer with the bits
 		  build_dshot(throttle, TELEMETRY_STATE, dshot_buf);
@@ -426,6 +535,46 @@ void StartIMUTask(void *argument)
 
 /* Private application code --------------------------------------------------*/
 /* USER CODE BEGIN Application */
+
+static bool is_command_packet(const Motion_t *motion, int16_t commandValue)
+{
+	return motion->side == commandValue &&
+		   motion->front == commandValue &&
+		   motion->vertical == commandValue;
+}
+
+static uint16_t raw_to_dshot(int32_t raw)
+{
+	if (raw <= 0) return 0U;
+
+	if (raw > MAX_RAW_THROTTLE) raw = MAX_RAW_THROTTLE;
+
+	uint16_t throttle = (uint16_t)((uint32_t)raw * MAX_DSHOT / MAX_RAW_THROTTLE);
+	throttle += MIN_DSHOT;
+
+	if (throttle > MAX_DSHOT) throttle = MAX_DSHOT;
+	return throttle;
+}
+
+static int32_t ramp_raw_value(int32_t start, int32_t end, uint32_t elapsed, uint32_t duration)
+{
+	if (elapsed >= duration) return end;
+
+	return start + ((end - start) * (int32_t)elapsed) / (int32_t)duration;
+}
+
+static void send_all_motors_dshot(uint16_t throttle)
+{
+	for (int m = 0; m < 4; m++) {
+		build_dshot(throttle, TELEMETRY_STATE, dshot_buf);
+		dshot_send(dshot_buf, motorChannels[m]);
+	}
+}
+
+static void send_all_motors_raw(int32_t raw)
+{
+	send_all_motors_dshot(raw_to_dshot(raw));
+}
 
 /* USER CODE END Application */
 
