@@ -57,11 +57,10 @@ typedef enum {
 #define MAX_RAW_THROTTLE 20000
 #define IDLE_TIME_THRESHOLD 500U
 
-// IMU
+// IMU and PID
 #define ACCEL_LSB_PER_G 16384.0f // LSB to m/s^2
-#define ACCEL_MIN_DIFF 0.3f
 #define G_TO_MS2 9.80665f
-#define SCALER_STEP_RAW 10
+#define Ki 100 // Integral coeff
 
 // State transition signals
 #define DISARM_VALUE -30000
@@ -86,8 +85,8 @@ typedef enum {
 
 // Make a timer, keeping track of last unique input time
 volatile uint32_t lastInputTime = 0;
-// Initilialize scaler value
-static int32_t scalerVal = 0;
+// Initilialize P(I)D correction value
+static float correction = 0;
 // Loads IMU data into this buffer
 uint8_t imuRxBuf[IMU_RX_LEN];
 // Loads SPI data into this buffer
@@ -279,6 +278,8 @@ void StartMotorTask(void *argument)
 	};
 	DroneState_t droneState = DRONE_DISARMED;
 	uint32_t lastLoopTick;
+	// Last loop tick to calcualate dt term for (PI)D loop
+	uint32_t prevLoopTick = osKernelGetTickCount();
 	uint32_t armHoldStartTick = 0U;
 	uint32_t disarmHoldStartTick = 0U;
 	uint32_t transitionStartTick = 0U;
@@ -293,7 +294,7 @@ void StartMotorTask(void *argument)
 	  osMessageQueueGet(ThrottleQueueHandle, &motion, NULL, osWaitForever);
 
 	  lastLoopTick = osKernelGetTickCount();
-
+	  
 	  bool armCommand = is_command_packet(&motion, ARM_VALUE);
 	  bool disarmCommand = is_command_packet(&motion, DISARM_VALUE);
 
@@ -331,6 +332,7 @@ void StartMotorTask(void *argument)
 
 		  if (elapsed >= ARMING_RAMP_TIME_MS) {
 			  droneState = DRONE_ARMED;
+			  prevLoopTick = lastLoopTick;
 		  }
 		  continue;
 	  }
@@ -388,11 +390,13 @@ void StartMotorTask(void *argument)
 	          // Center around 1g
 	    	  float accel_ms2 = ((float)accels.az / ACCEL_LSB_PER_G) * G_TO_MS2;
 
-	          // If reading is > 9.80665 by > 0.3 m/s^2, reduce lift. If < 9.80665 by > 0.3m/s^2, increase lift
-	          if (accel_ms2 > 9.80665f + ACCEL_MIN_DIFF) scalerVal -= SCALER_STEP_RAW;
-	          else if (accel_ms2 < 9.80665f - ACCEL_MIN_DIFF) scalerVal += SCALER_STEP_RAW;
+			  // PID loop: if reading is > 9.80665, reduce lift. If < 9.80665, increase lift.
+			  float error = accel_ms2 - G_TO_MS2; // (+) = accelerating up -- want to reduce upward thrust
+			  float dt = (float)(lastLoopTick - prevLoopTick) / 1000.0f;
+	          correction -= Ki * error * dt;
 	      }
 	  }
+	  prevLoopTick = lastLoopTick;
 
 	  /* Define raw[0] as CH1, raw[1] as CH2, raw[2] as CH3, raw[3] as CH4
 	   * Define CH1 as front-right, CH2 front-left, CH3 back-left, CH4 back-right
@@ -402,10 +406,10 @@ void StartMotorTask(void *argument)
 	   * XY values will be doubly applied (the opposite operation for both opposing motors)
 	   */
 
-	  raw_dshot[0] = motion.vertical * VERT_SENS_MULTIPLIER + scalerVal + (motion.front - motion.side) / XY_SCALER;
-	  raw_dshot[1] = motion.vertical * VERT_SENS_MULTIPLIER + scalerVal + (motion.front + motion.side) / XY_SCALER;
-	  raw_dshot[2] = motion.vertical * VERT_SENS_MULTIPLIER + scalerVal - (motion.front - motion.side) / XY_SCALER;
-	  raw_dshot[3] = motion.vertical * VERT_SENS_MULTIPLIER + scalerVal - (motion.front + motion.side) / XY_SCALER;
+	  raw_dshot[0] = motion.vertical * VERT_SENS_MULTIPLIER + correction + (motion.front - motion.side) / XY_SCALER;
+	  raw_dshot[1] = motion.vertical * VERT_SENS_MULTIPLIER + correction + (motion.front + motion.side) / XY_SCALER;
+	  raw_dshot[2] = motion.vertical * VERT_SENS_MULTIPLIER + correction - (motion.front - motion.side) / XY_SCALER;
+	  raw_dshot[3] = motion.vertical * VERT_SENS_MULTIPLIER + correction - (motion.front + motion.side) / XY_SCALER;
 
 	  for (int m = 0; m < 4; m++) {
 		  // Temporary signed int to handle out-of-bound values
@@ -425,8 +429,6 @@ void StartMotorTask(void *argument)
 		  dshot_send(dshot_buf, motorChannels[m]);
 
 	  }
-
-
   }
   /* USER CODE END StartMotorTask */
 }
