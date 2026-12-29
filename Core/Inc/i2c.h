@@ -39,10 +39,9 @@ extern "C" {
 #define REG_ACCEL_XOUT_H 0x3B
 // Only accels (each axis is 2 bytes)
 #define IMU_RX_LEN 6U
+#define I2C_TIMEOUT pdMS_TO_TICKS(5U)
 
 extern I2C_HandleTypeDef hi2c1;
-// Buffer, so i2c.c can access when re-arming on error
-extern uint8_t imuRxBuf[IMU_RX_LEN];
 
 // Motion types that will be received over I2C (from IMU)
 typedef struct {
@@ -56,6 +55,7 @@ typedef struct {
 void MX_I2C1_Init(void);
 
 /* USER CODE BEGIN Prototypes */
+void I2C1_RecoverRx(void);
 
 /* USER CODE END Prototypes */
 

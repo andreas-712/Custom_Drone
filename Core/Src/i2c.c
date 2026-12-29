@@ -178,15 +178,26 @@ void HAL_I2C_MemRxCpltCallback(I2C_HandleTypeDef *hi2c) {
 	}
 }
 
-void HAL_I2C_ErrorCallback(I2C_HandleTypeDef *hi2c) {
-	if (hi2c->Instance == I2C1) {
-		(void)HAL_I2C_Mem_Read_DMA(
-				hi2c,
-				MPU6050_ADDR,
-				REG_ACCEL_XOUT_H,
-				I2C_MEMADD_SIZE_8BIT,
-				imuRxBuf,
-				IMU_RX_LEN);
+// Only a successful read signals the task
+void I2C1_RecoverRx(void) {
+	// Purge the old transfer before clearing any late completion
+	HAL_NVIC_DisableIRQ(I2C1_EV_IRQn);
+	HAL_NVIC_DisableIRQ(I2C1_ER_IRQn);
+	HAL_NVIC_DisableIRQ(DMA1_Stream4_IRQn);
+  // Abort active DMA transfer
+	if (HAL_DMA_GetState(hi2c1.hdmarx) == HAL_DMA_STATE_BUSY) {
+		HAL_DMA_Abort(hi2c1.hdmarx);
 	}
+  // De- and re- init I2C1, clear irq flags, reset semaphore
+	HAL_I2C_DeInit(&hi2c1);
+	__HAL_RCC_I2C1_FORCE_RESET();
+	__HAL_RCC_I2C1_RELEASE_RESET();
+	HAL_NVIC_ClearPendingIRQ(I2C1_EV_IRQn);
+	HAL_NVIC_ClearPendingIRQ(I2C1_ER_IRQn);
+	HAL_NVIC_ClearPendingIRQ(DMA1_Stream4_IRQn);
+	(void)osSemaphoreAcquire(IMU_SemHandle, 0U);
+
+	MX_I2C1_Init();
+	HAL_NVIC_EnableIRQ(DMA1_Stream4_IRQn);
 }
 /* USER CODE END 1 */

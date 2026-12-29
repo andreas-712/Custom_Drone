@@ -153,10 +153,10 @@ void HAL_SPI_RxCpltCallback(SPI_HandleTypeDef *hspi) {
 }
 
 void HAL_SPI_ErrorCallback(SPI_HandleTypeDef *hspi) {
-  if (hspi->Instance == SPI1) {
-    // Re-arm Rx to eventually receive new data
-    HAL_SPI_Receive_IT(hspi, spiRxBuf, SPI_FRAME_LEN);
-  }
+	if (hspi->Instance == SPI1) {
+		// Re-arm Rx to eventually receive new data
+		HAL_SPI_Receive_IT(hspi, spiRxBuf, SPI_FRAME_LEN);
+	}
 }
 
 /* USER CODE END 1 */

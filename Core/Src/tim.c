@@ -112,7 +112,7 @@ void HAL_TIM_Base_MspInit(TIM_HandleTypeDef* tim_baseHandle)
     /* TIM2_CH1 Init */
     hdma_tim2_ch1.Instance = DMA1_Stream0;
     hdma_tim2_ch1.Init.Request = DMA_REQUEST_TIM2_CH1;
-    hdma_tim2_ch1.Init.Direction = DMA_PERIPH_TO_MEMORY;
+    hdma_tim2_ch1.Init.Direction = DMA_MEMORY_TO_PERIPH;
     hdma_tim2_ch1.Init.PeriphInc = DMA_PINC_DISABLE;
     hdma_tim2_ch1.Init.MemInc = DMA_MINC_ENABLE;
     hdma_tim2_ch1.Init.PeriphDataAlignment = DMA_PDATAALIGN_WORD;
@@ -130,7 +130,7 @@ void HAL_TIM_Base_MspInit(TIM_HandleTypeDef* tim_baseHandle)
     /* TIM2_CH2 Init */
     hdma_tim2_ch2.Instance = DMA1_Stream1;
     hdma_tim2_ch2.Init.Request = DMA_REQUEST_TIM2_CH2;
-    hdma_tim2_ch2.Init.Direction = DMA_PERIPH_TO_MEMORY;
+    hdma_tim2_ch2.Init.Direction = DMA_MEMORY_TO_PERIPH;
     hdma_tim2_ch2.Init.PeriphInc = DMA_PINC_DISABLE;
     hdma_tim2_ch2.Init.MemInc = DMA_MINC_ENABLE;
     hdma_tim2_ch2.Init.PeriphDataAlignment = DMA_PDATAALIGN_WORD;
@@ -148,7 +148,7 @@ void HAL_TIM_Base_MspInit(TIM_HandleTypeDef* tim_baseHandle)
     /* TIM2_CH3 Init */
     hdma_tim2_ch3.Instance = DMA1_Stream2;
     hdma_tim2_ch3.Init.Request = DMA_REQUEST_TIM2_CH3;
-    hdma_tim2_ch3.Init.Direction = DMA_PERIPH_TO_MEMORY;
+    hdma_tim2_ch3.Init.Direction = DMA_MEMORY_TO_PERIPH;
     hdma_tim2_ch3.Init.PeriphInc = DMA_PINC_DISABLE;
     hdma_tim2_ch3.Init.MemInc = DMA_MINC_ENABLE;
     hdma_tim2_ch3.Init.PeriphDataAlignment = DMA_PDATAALIGN_WORD;
@@ -166,7 +166,7 @@ void HAL_TIM_Base_MspInit(TIM_HandleTypeDef* tim_baseHandle)
     /* TIM2_CH4 Init */
     hdma_tim2_ch4.Instance = DMA1_Stream3;
     hdma_tim2_ch4.Init.Request = DMA_REQUEST_TIM2_CH4;
-    hdma_tim2_ch4.Init.Direction = DMA_PERIPH_TO_MEMORY;
+    hdma_tim2_ch4.Init.Direction = DMA_MEMORY_TO_PERIPH;
     hdma_tim2_ch4.Init.PeriphInc = DMA_PINC_DISABLE;
     hdma_tim2_ch4.Init.MemInc = DMA_MINC_ENABLE;
     hdma_tim2_ch4.Init.PeriphDataAlignment = DMA_PDATAALIGN_WORD;

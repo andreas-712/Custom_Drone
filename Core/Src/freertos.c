@@ -50,7 +50,6 @@ typedef enum {
 /* USER CODE BEGIN PD */
 
 // Controller
-#define DSHOT_FRAME_LEN DSHOT_BITS
 #define XY_SCALER 50
 #define VERT_SENS_MULTIPLIER 1
 #define MIN_RAW_THROTTLE 2000
@@ -88,19 +87,19 @@ volatile uint32_t lastInputTime = 0;
 // Initilialize P(I)D correction value
 static float correction = 0;
 // Loads IMU data into this buffer
-uint8_t imuRxBuf[IMU_RX_LEN];
+static uint8_t imuRxBuf[IMU_RX_LEN];
 // Loads SPI data into this buffer
 uint8_t spiRxBuf[SPI_FRAME_LEN];
-// Loads DShot data into this buffer
-static uint16_t dshot_buf[DSHOT_FRAME_LEN];
+// Each DMA stream reads its own frame asynchronously.
+static uint32_t dshot_buf[4][DSHOT_FRAME_LEN];
 // Processes and stores SPI data, then gets pushed to queue
 static Motion_t newMotion;
 // PWM data channels for motors
 static const uint32_t motorChannels[4] = {
-		TIM_CHANNEL_1,
-		TIM_CHANNEL_2,
-		TIM_CHANNEL_3,
-		TIM_CHANNEL_4
+	TIM_CHANNEL_1,
+	TIM_CHANNEL_2,
+	TIM_CHANNEL_3,
+	TIM_CHANNEL_4
 };
 
 
@@ -193,12 +192,12 @@ void MX_FREERTOS_Init(void) {
   /* creation of IMU_Sem */
   IMU_SemHandle = osSemaphoreNew(1, 0, &IMU_Sem_attributes);
 
-  /* USER CODE BEGIN RTOS_SEMAPHORES */
+	/* USER CODE BEGIN RTOS_SEMAPHORES */
 
-  // Receive SPI data from Pi for throttle data
-  HAL_SPI_Receive_IT(&hspi1, spiRxBuf, SPI_FRAME_LEN);
+	// Receive SPI data from Pi for throttle data
+	HAL_SPI_Receive_IT(&hspi1, spiRxBuf, SPI_FRAME_LEN);
 
-  /* USER CODE END RTOS_SEMAPHORES */
+	/* USER CODE END RTOS_SEMAPHORES */
 
   /* USER CODE BEGIN RTOS_TIMERS */
   /* start timers, add new ones, ... */
@@ -248,13 +247,13 @@ void MX_FREERTOS_Init(void) {
 /* USER CODE END Header_StartControlTask */
 void StartControlTask(void *argument)
 {
-  /* USER CODE BEGIN StartControlTask */
-  /* Infinite loop */
-  for(;;)
-  {
-    osDelay(1);
-  }
-  /* USER CODE END StartControlTask */
+	/* USER CODE BEGIN StartControlTask */
+	/* Infinite loop */
+	for(;;)
+	{
+		osDelay(1);
+	}
+	/* USER CODE END StartControlTask */
 }
 
 /* USER CODE BEGIN Header_StartMotorTask */
@@ -266,7 +265,7 @@ void StartControlTask(void *argument)
 /* USER CODE END Header_StartMotorTask */
 void StartMotorTask(void *argument)
 {
-  /* USER CODE BEGIN StartMotorTask */
+	/* USER CODE BEGIN StartMotorTask */
 
 	uint16_t throttle;
 	int32_t raw_dshot[4];
@@ -286,151 +285,151 @@ void StartMotorTask(void *argument)
 	int32_t lastMotorRaw[4] = {0, 0, 0, 0};
 	int32_t disarmStartRaw[4] = {0, 0, 0, 0};
 
-  /* Infinite loop */
-  for(;;)
-  {
+	/* Infinite loop */
+	for(;;)
+	{
 
-	  // Wait for SPI task to populate queue with next throttle values
-	  osMessageQueueGet(ThrottleQueueHandle, &motion, NULL, osWaitForever);
+		// Wait for SPI task to populate queue with next throttle values
+		osMessageQueueGet(ThrottleQueueHandle, &motion, NULL, osWaitForever);
 
-	  lastLoopTick = osKernelGetTickCount();
-	  
-	  bool armCommand = is_command_packet(&motion, ARM_VALUE);
-	  bool disarmCommand = is_command_packet(&motion, DISARM_VALUE);
+		lastLoopTick = osKernelGetTickCount();
 
-	  if (!armCommand) armHoldStartTick = 0U;
-	  if (!disarmCommand) disarmHoldStartTick = 0U;
+		bool armCommand = is_command_packet(&motion, ARM_VALUE);
+		bool disarmCommand = is_command_packet(&motion, DISARM_VALUE);
 
-	  if (!armCommand && !disarmCommand) {
-		  lastValidMotion = motion;
-	  }
+		if (!armCommand) armHoldStartTick = 0U;
+		if (!disarmCommand) disarmHoldStartTick = 0U;
 
-	  switch (droneState) {
-	  case DRONE_DISARMED:
-		  send_all_motors_dshot(0U); // 0 sends disarm command in DShot
+		if (!armCommand && !disarmCommand) {
+			lastValidMotion = motion;
+		}
 
-		  if (armCommand) {
-			  if (armHoldStartTick == 0U) armHoldStartTick = lastLoopTick;
+		switch (droneState) {
+		case DRONE_DISARMED:
+			send_all_motors_dshot(0U); // 0 sends disarm command in DShot
 
-			  if ((lastLoopTick - armHoldStartTick) >= COMMAND_HOLD_TIME_MS) {
-				  droneState = DRONE_ARMING;
-				  transitionStartTick = lastLoopTick;
-			  }
-		  }
-		  continue;
+			if (armCommand) {
+				if (armHoldStartTick == 0U) armHoldStartTick = lastLoopTick;
 
-	  case DRONE_ARMING: {
-		  uint32_t elapsed = lastLoopTick - transitionStartTick;
-		  int32_t raw = ramp_raw_value(0, ARMING_RAW_THROTTLE, elapsed, ARMING_RAMP_TIME_MS);
+				if ((lastLoopTick - armHoldStartTick) >= COMMAND_HOLD_TIME_MS) {
+					droneState = DRONE_ARMING;
+					transitionStartTick = lastLoopTick;
+				}
+			}
+			continue;
 
-		  send_all_motors_raw(raw);
+		case DRONE_ARMING: {
+			uint32_t elapsed = lastLoopTick - transitionStartTick;
+			int32_t raw = ramp_raw_value(0, ARMING_RAW_THROTTLE, elapsed, ARMING_RAMP_TIME_MS);
 
-		  if (disarmCommand) {
-			  droneState = DRONE_DISARMED;
-			  continue;
-		  }
+			send_all_motors_raw(raw);
 
-		  if (elapsed >= ARMING_RAMP_TIME_MS) {
-			  droneState = DRONE_ARMED;
-			  prevLoopTick = lastLoopTick;
-		  }
-		  continue;
-	  }
+			if (disarmCommand) {
+				droneState = DRONE_DISARMED;
+				continue;
+			}
 
-	  case DRONE_ARMED:
-		  if (disarmCommand) {
-			  if (disarmHoldStartTick == 0U) disarmHoldStartTick = lastLoopTick;
+			if (elapsed >= ARMING_RAMP_TIME_MS) {
+				droneState = DRONE_ARMED;
+				prevLoopTick = lastLoopTick;
+			}
+			continue;
+		}
 
-			  if ((lastLoopTick - disarmHoldStartTick) >= COMMAND_HOLD_TIME_MS) {
-				  for (int m = 0; m < 4; m++) {
-					  disarmStartRaw[m] = lastMotorRaw[m];
-				  }
+		case DRONE_ARMED:
+			if (disarmCommand) {
+				if (disarmHoldStartTick == 0U) disarmHoldStartTick = lastLoopTick;
 
-				  droneState = DRONE_DISARMING;
-				  transitionStartTick = lastLoopTick;
-				  continue;
-			  }
+				if ((lastLoopTick - disarmHoldStartTick) >= COMMAND_HOLD_TIME_MS) {
+					for (int m = 0; m < 4; m++) {
+						disarmStartRaw[m] = lastMotorRaw[m];
+					}
 
-			  motion = lastValidMotion;
-		  } else if (armCommand) {
-			  motion = lastValidMotion;
-		  }
-		  break;
+					droneState = DRONE_DISARMING;
+					transitionStartTick = lastLoopTick;
+					continue;
+				}
 
-	  case DRONE_DISARMING: {
-		  uint32_t elapsed = lastLoopTick - transitionStartTick;
+				motion = lastValidMotion;
+			} else if (armCommand) {
+				motion = lastValidMotion;
+			}
+			break;
 
-		  for (int m = 0; m < 4; m++) {
-			  int32_t raw = ramp_raw_value(disarmStartRaw[m], 0, elapsed, DISARMING_RAMP_TIME_MS);
-			  uint16_t rampThrottle = raw_to_dshot(raw);
+		case DRONE_DISARMING: {
+			uint32_t elapsed = lastLoopTick - transitionStartTick;
 
-			  build_dshot(rampThrottle, TELEMETRY_STATE, dshot_buf);
-			  dshot_send(dshot_buf, motorChannels[m]);
-		  }
+			for (int m = 0; m < 4; m++) {
+				int32_t raw = ramp_raw_value(disarmStartRaw[m], 0, elapsed, DISARMING_RAMP_TIME_MS);
+				uint16_t rampThrottle = raw_to_dshot(raw);
 
-		  if (elapsed >= DISARMING_RAMP_TIME_MS) {
-			  droneState = DRONE_DISARMED;
-		  }
-		  continue;
-	  }
-	  }
+				build_dshot(rampThrottle, TELEMETRY_STATE, dshot_buf[m]);
+				dshot_send(dshot_buf[m], motorChannels[m]);
+			}
 
-	  // Log the time difference between non-zero motor inputs
-	  if (motion.side != 0 || motion.front != 0 || motion.vertical != JOYSTICK_REST_VALUE) {
-	  	lastInputTime = lastLoopTick;
-	  }
+			if (elapsed >= DISARMING_RAMP_TIME_MS) {
+				droneState = DRONE_DISARMED;
+			}
+			continue;
+		}
+		}
 
-	  // Check whether accel is + or -, and change scaler to compensate
-	  // Do this ONLY while controller is idle
-	  if ((lastLoopTick - lastInputTime) > IDLE_TIME_THRESHOLD) {
-	      Accel_t accels;
+		// Log the time difference between non-zero motor inputs
+		if (motion.side != 0 || motion.front != 0 || motion.vertical != JOYSTICK_REST_VALUE) {
+			lastInputTime = lastLoopTick;
+		}
 
-	      // Ensure we have an IMU reading ready
-	      if (osMessageQueueGet(IMU_QueueHandle, &accels, NULL, 0) == osOK) {
-	          // Center around 1g
-	    	  float accel_ms2 = ((float)accels.az / ACCEL_LSB_PER_G) * G_TO_MS2;
+		// Check whether accel is + or -, and change scaler to compensate
+		// Do this ONLY while controller is idle
+		if ((lastLoopTick - lastInputTime) > IDLE_TIME_THRESHOLD) {
+			Accel_t accels;
 
-			  // PID loop: if reading is > 9.80665, reduce lift. If < 9.80665, increase lift.
-			  float error = accel_ms2 - G_TO_MS2; // (+) = accelerating up -- want to reduce upward thrust
-			  float dt = (float)(lastLoopTick - prevLoopTick) / 1000.0f;
-	          correction -= Ki * error * dt;
-	      }
-	  }
-	  prevLoopTick = lastLoopTick;
+			// Ensure we have an IMU reading ready
+			if (osMessageQueueGet(IMU_QueueHandle, &accels, NULL, 0) == osOK) {
+				// Center around 1g
+				float accel_ms2 = ((float)accels.az / ACCEL_LSB_PER_G) * G_TO_MS2;
 
-	  /* Define raw[0] as CH1, raw[1] as CH2, raw[2] as CH3, raw[3] as CH4
-	   * Define CH1 as front-right, CH2 front-left, CH3 back-left, CH4 back-right
-	   * Back and right are +, front and left are -
-	   * Expect values from -10,000 to 10,000 for 2D planar motion, 0 to 20,000 for vertical motion
-	   * Based on rigid-body dynamics, constant differences for roll and pitch
-	   * XY values will be doubly applied (the opposite operation for both opposing motors)
-	   */
+				// PID loop: if reading is > 9.80665, reduce lift. If < 9.80665, increase lift.
+				float error = accel_ms2 - G_TO_MS2; // (+) = accelerating up -- want to reduce upward thrust
+				float dt = (float)(lastLoopTick - prevLoopTick) / 1000.0f;
+				correction -= Ki * error * dt;
+			}
+		}
+		prevLoopTick = lastLoopTick;
 
-	  raw_dshot[0] = motion.vertical * VERT_SENS_MULTIPLIER + correction + (motion.front - motion.side) / XY_SCALER;
-	  raw_dshot[1] = motion.vertical * VERT_SENS_MULTIPLIER + correction + (motion.front + motion.side) / XY_SCALER;
-	  raw_dshot[2] = motion.vertical * VERT_SENS_MULTIPLIER + correction - (motion.front - motion.side) / XY_SCALER;
-	  raw_dshot[3] = motion.vertical * VERT_SENS_MULTIPLIER + correction - (motion.front + motion.side) / XY_SCALER;
+		/* Define raw[0] as CH1, raw[1] as CH2, raw[2] as CH3, raw[3] as CH4
+		 * Define CH1 as front-right, CH2 front-left, CH3 back-left, CH4 back-right
+		 * Back and right are +, front and left are -
+		 * Expect values from -10,000 to 10,000 for 2D planar motion, 0 to 20,000 for vertical motion
+		 * Based on rigid-body dynamics, constant differences for roll and pitch
+		 * XY values will be doubly applied (the opposite operation for both opposing motors)
+		 */
 
-	  for (int m = 0; m < 4; m++) {
-		  // Temporary signed int to handle out-of-bound values
-		  int32_t temp = raw_dshot[m];
+		raw_dshot[0] = motion.vertical * VERT_SENS_MULTIPLIER + correction + (motion.front - motion.side) / XY_SCALER;
+		raw_dshot[1] = motion.vertical * VERT_SENS_MULTIPLIER + correction + (motion.front + motion.side) / XY_SCALER;
+		raw_dshot[2] = motion.vertical * VERT_SENS_MULTIPLIER + correction - (motion.front - motion.side) / XY_SCALER;
+		raw_dshot[3] = motion.vertical * VERT_SENS_MULTIPLIER + correction - (motion.front + motion.side) / XY_SCALER;
 
-		  // CRITICAL: Ensure motors don't completely stop spinning when armed
-		  if (temp > MAX_RAW_THROTTLE) temp = MAX_RAW_THROTTLE;
-		  else if (temp < MIN_RAW_THROTTLE) temp = MIN_RAW_THROTTLE;
+		for (int m = 0; m < 4; m++) {
+			// Temporary signed int to handle out-of-bound values
+			int32_t temp = raw_dshot[m];
 
-		  lastMotorRaw[m] = temp;
-		  throttle = raw_to_dshot(temp);
+			// CRITICAL: Ensure motors don't completely stop spinning when armed
+			if (temp > MAX_RAW_THROTTLE) temp = MAX_RAW_THROTTLE;
+			else if (temp < MIN_RAW_THROTTLE) temp = MIN_RAW_THROTTLE;
 
-		  // Build the DShot packet, filling our buffer pointer with the bits
-		  build_dshot(throttle, TELEMETRY_STATE, dshot_buf);
+			lastMotorRaw[m] = temp;
+			throttle = raw_to_dshot(temp);
 
-		  // Send off the packet to TIM2 CH[m] via DMA + PWM
-		  dshot_send(dshot_buf, motorChannels[m]);
+			// Build the DShot packet, filling our buffer pointer with the bits
+			build_dshot(throttle, TELEMETRY_STATE, dshot_buf[m]);
 
-	  }
-  }
-  /* USER CODE END StartMotorTask */
+			// Send off the packet to TIM2 CH[m] via DMA + PWM
+			dshot_send(dshot_buf[m], motorChannels[m]);
+
+		}
+	}
+	/* USER CODE END StartMotorTask */
 }
 
 /* USER CODE BEGIN Header_StartSPITask */
@@ -442,28 +441,28 @@ void StartMotorTask(void *argument)
 /* USER CODE END Header_StartSPITask */
 void StartSPITask(void *argument)
 {
-  /* USER CODE BEGIN StartSPITask */
-  /* Infinite loop */
-  for(;;)
-  {
-	  // Blocks task until SPI_SemHandle flags that spiRxBuf is filled with new data
-	  osSemaphoreAcquire(SPI_SemHandle, osWaitForever);
+	/* USER CODE BEGIN StartSPITask */
+	/* Infinite loop */
+	for(;;)
+	{
+		// Blocks task until SPI_SemHandle flags that spiRxBuf is filled with new data
+		osSemaphoreAcquire(SPI_SemHandle, osWaitForever);
 
-	  // Decode the 3 axes (signed 16-bit ints)
-	  // Python Pygame sends the side, then front, and finally vertical
-	  // newMotion is just the buffer that holds the SPI data in the queue
-	  newMotion.side = (int16_t)((spiRxBuf[0] << 8) | spiRxBuf[1]);
-	  newMotion.front = (int16_t)((spiRxBuf[2] << 8) | spiRxBuf[3]);
-	  newMotion.vertical = (int16_t)((spiRxBuf[4] << 8) | spiRxBuf[5]);
+		// Decode the 3 axes (signed 16-bit ints)
+		// Python Pygame sends the side, then front, and finally vertical
+		// newMotion is just the buffer that holds the SPI data in the queue
+		newMotion.side = (int16_t)((spiRxBuf[0] << 8) | spiRxBuf[1]);
+		newMotion.front = (int16_t)((spiRxBuf[2] << 8) | spiRxBuf[3]);
+		newMotion.vertical = (int16_t)((spiRxBuf[4] << 8) | spiRxBuf[5]);
 
-	  // Re-arm STM for next transfer
-	  HAL_SPI_Receive_IT(&hspi1, spiRxBuf, SPI_FRAME_LEN);
+		// Re-arm STM for next transfer
+		HAL_SPI_Receive_IT(&hspi1, spiRxBuf, SPI_FRAME_LEN);
 
-	  // Send the struct to ThrottleQueueHandle
-	  // First 0U is priority (unused), second is for timeout (no timeout)
-	  osMessageQueuePut(ThrottleQueueHandle, &newMotion, 0U, 0U);
-  }
-  /* USER CODE END StartSPITask */
+		// Send the struct to ThrottleQueueHandle
+		// First 0U is priority (unused), second is for timeout (no timeout)
+		osMessageQueuePut(ThrottleQueueHandle, &newMotion, 0U, 0U);
+	}
+	/* USER CODE END StartSPITask */
 }
 
 /* USER CODE BEGIN Header_StartIMUTask */
@@ -475,64 +474,52 @@ void StartSPITask(void *argument)
 /* USER CODE END Header_StartIMUTask */
 void StartIMUTask(void *argument)
 {
-  /* USER CODE BEGIN StartIMUTask */
+	/* USER CODE BEGIN StartIMUTask */
 
-	// Prime first DMA read
-	HAL_I2C_Mem_Read_DMA(
-		&hi2c1,
-	    MPU6050_ADDR,
-	    REG_ACCEL_XOUT_H,
-		I2C_MEMADD_SIZE_8BIT,
-		imuRxBuf,
-		IMU_RX_LEN
-		);
+	const uint32_t timeoutTicks = I2C_TIMEOUT;
 
-  /* Infinite loop */
-  for(;;)
-  {
-	  // Wait for IMU data to arrive
-	  osSemaphoreAcquire(IMU_SemHandle, osWaitForever);
+	for (;;)
+	{
+		// Initiate transaction
+		HAL_StatusTypeDef status = HAL_I2C_Mem_Read_DMA(
+			&hi2c1, MPU6050_ADDR, REG_ACCEL_XOUT_H,
+			I2C_MEMADD_SIZE_8BIT, imuRxBuf, IMU_RX_LEN);
 
-	  // Invalidate D-cache
-	  uintptr_t start  = (uintptr_t)imuRxBuf;
-	  uintptr_t end    = start + IMU_RX_LEN;
-	  uintptr_t astart = start & ~31U;
-	  uintptr_t aend   = (end + 31U) & ~31U;
+		// Check read status and IMU semaphore status
+		if (status != HAL_OK || osSemaphoreAcquire(IMU_SemHandle, timeoutTicks) != osOK) {
+			I2C1_RecoverRx();
+			osDelay(1U); // Delay the thread for 1 tick
+			continue;
+		}
 
-	  // Clear cache to avoid serving old data
-	  SCB_InvalidateDCache_by_Addr((void*)astart, (int32_t)(aend - astart));
+		// Invalidate D-cache
+		uintptr_t start  = (uintptr_t)imuRxBuf;
+		uintptr_t end    = start + IMU_RX_LEN;
+		uintptr_t astart = start & ~31U;
+		uintptr_t aend   = (end + 31U) & ~31U;
 
+		// Clear cache to avoid serving old data
+		SCB_InvalidateDCache_by_Addr((void*)astart, (int32_t)(aend - astart));
 
-	  Accel_t aVal;
+		Accel_t aVal;
 
-	  // Store acceleration data in aVal
-	  aVal.ax = (int16_t)((imuRxBuf[0] << 8) | imuRxBuf[1]);
-	  aVal.ay = (int16_t)((imuRxBuf[2] << 8) | imuRxBuf[3]);
-	  aVal.az = (int16_t)((imuRxBuf[4] << 8) | imuRxBuf[5]);
+		// Store acceleration data in aVal
+		aVal.ax = (int16_t)((imuRxBuf[0] << 8) | imuRxBuf[1]);
+		aVal.ay = (int16_t)((imuRxBuf[2] << 8) | imuRxBuf[3]);
+		aVal.az = (int16_t)((imuRxBuf[4] << 8) | imuRxBuf[5]);
 
-	  // Add data to the IMU queue, pushing out old data if queue is full
-	  osStatus_t st = osMessageQueuePut(IMU_QueueHandle, &aVal, 0U, 0U);
-	  if (st == osErrorResource) {
-	      Accel_t dump;
-	      // Pop oldest data
-	      (void)osMessageQueueGet(IMU_QueueHandle, &dump, NULL, 0U);
-	      // Push newest data
-	      (void)osMessageQueuePut(IMU_QueueHandle, &aVal, 0U, 0U);
-	  }
+		// Add data to the IMU queue, pushing out old data if queue is full
+		osStatus_t st = osMessageQueuePut(IMU_QueueHandle, &aVal, 0U, 0U);
+		if (st == osErrorResource) {
+			Accel_t dump;
+			// Pop oldest data
+			(void)osMessageQueueGet(IMU_QueueHandle, &dump, NULL, 0U);
+			// Push newest data
+			(void)osMessageQueuePut(IMU_QueueHandle, &aVal, 0U, 0U);
+		}
+	}
 
-
-	  // Re-arm I2C to read
-	  HAL_I2C_Mem_Read_DMA(
-	  		&hi2c1,
-	  	    MPU6050_ADDR,
-	  	    REG_ACCEL_XOUT_H,
-	  		I2C_MEMADD_SIZE_8BIT,
-	  		imuRxBuf,
-	  		IMU_RX_LEN
-	  		);
-  }
-
-  /* USER CODE END StartIMUTask */
+	/* USER CODE END StartIMUTask */
 }
 
 /* Private application code --------------------------------------------------*/
@@ -541,8 +528,8 @@ void StartIMUTask(void *argument)
 static bool is_command_packet(const Motion_t *motion, int16_t commandValue)
 {
 	return motion->side == commandValue &&
-		   motion->front == commandValue &&
-		   motion->vertical == commandValue;
+		motion->front == commandValue &&
+		motion->vertical == commandValue;
 }
 
 static uint16_t raw_to_dshot(int32_t raw)
@@ -568,8 +555,8 @@ static int32_t ramp_raw_value(int32_t start, int32_t end, uint32_t elapsed, uint
 static void send_all_motors_dshot(uint16_t throttle)
 {
 	for (int m = 0; m < 4; m++) {
-		build_dshot(throttle, TELEMETRY_STATE, dshot_buf);
-		dshot_send(dshot_buf, motorChannels[m]);
+		build_dshot(throttle, TELEMETRY_STATE, dshot_buf[m]);
+		dshot_send(dshot_buf[m], motorChannels[m]);
 	}
 }
 

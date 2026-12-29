@@ -10,6 +10,7 @@
 #include <stdbool.h>
 
 #define DSHOT_BITS 16U
+#define DSHOT_FRAME_LEN (DSHOT_BITS + 2U)
 #define TIM2_ARR 666U
 // No telemetry data for our ESC
 #define TELEMETRY_STATE 0U
@@ -21,9 +22,9 @@
  */
 
 // Building 16-bit DShot packets: throttle, telemetry flag, CRC
-void build_dshot(uint16_t throttle, uint8_t telem, uint16_t *buf);
+void build_dshot(uint16_t throttle, uint8_t telem, uint32_t *buf);
 
 // Sending DShot packets to ESC over DMA
-void dshot_send(uint16_t *buf, uint32_t channel);
+void dshot_send(uint32_t *buf, uint32_t channel);
 
 #endif /* DSHOT_H */

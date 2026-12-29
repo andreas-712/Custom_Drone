@@ -5,14 +5,7 @@
 #include "dshot.h"
 #include "tim.h"
 
-
-// Building the DShot packet with higher-level data
-void build_dshot(uint16_t throttle, uint8_t telem, uint16_t *buf) {
-	// Build 12 bits of the packet, first with throttle and telemetry state bit
-	// Bits [11:1] are throttle, shift left, then OR with a masked telemetry state bit
-	uint16_t pack = ((throttle << 1) | (telem & 0x1));
-
-	// Compute the 4-bit CRC with the 12 control bits
+uint8_t dshot_crc(uint16_t pack) {
 	uint8_t crc = 0;
 	for (int i = 0; i < 3; i++) {
 		// Calculations for CRC are DShot specific, XOR-folding 4-bits at a time
@@ -20,39 +13,36 @@ void build_dshot(uint16_t throttle, uint8_t telem, uint16_t *buf) {
 	}
 
 	// Mask CRC to last 4 bits [3:0]
-	crc &= 0xF;
-	// Shift the packet over 4 bits left, then add the 4 CRC bits to the end
-	pack = ((pack << 4) | crc);
-
-	// Now the packet is 16 bits, [15:5] throttle, [4] telemetry, [3:0] CRC
-
-	// Fill the buffer, where bit 0 is packet's bit 15 (MSB first)
-	for (int i = (DSHOT_BITS - 1); i >= 0; i--) {
-		// Store each bit left to right
-		bool bit = ((pack & (1 << i)) != 0);
-
-		/*
-		 PWM for a "1" bit must be HIGH for twice as long as for a 0
-		 for DShot protocol, and 37.5% vs 75% is standard.
-		 */
-
-		// "1" bit = 75% duty high for 0.75 (ARR + 1)
-		// "0" bit = 37.5% duty high for 0.375 * (ARR + 1)
-		buf[i] = bit
-		? (uint16_t)((TIM2_ARR + 1) * 0.75)
-		: (uint16_t)((TIM2_ARR + 1) * 0.375);
-
-	}
-
-
+	return crc & 0xF;
 }
 
 
-// Must pass in timer2 channels (1-4)
-void dshot_send(uint16_t *buf, uint32_t channel) {
-	// Stop any transfers
-	HAL_TIM_PWM_Stop_DMA(&htim2, channel);
+// Build the 16b DShot packet
+void build_dshot(uint16_t throttle, uint8_t telem, uint32_t *buf) {
+	// [15:5 (throttle) | 4 (telemetry) | 3:0 (CRC)]
+	uint16_t pack = ((throttle << 1) | (telem & 0x1));
 
-	// Start DMA transfer with DShot packet (HAL expects uint32_t)
-	HAL_TIM_PWM_Start_DMA(&htim2, channel, (uint32_t*)buf, DSHOT_BITS);
+	// Append CRC
+	pack = ((pack << 4) | dshot_crc(pack));
+
+	// TIM2 consumes one compare value per bit, MSB first
+	const uint32_t high_one = (TIM2_ARR + 1U) * 3U / 4U;
+	const uint32_t high_zero = (TIM2_ARR + 1U) * 3U / 8U;
+	for (uint32_t i = 0; i < DSHOT_BITS; i++) {
+		uint32_t mask = 1U << (DSHOT_BITS - 1U - i);
+		buf[i] = (pack & mask) ? high_one : high_zero;
+	}
+
+	// Leave both the active and preloaded compare values at idle low
+	buf[DSHOT_BITS] = 0U;
+	buf[DSHOT_BITS + 1U] = 0U;
+}
+
+// Write CCR values from DMA to TIM2 CHx
+void dshot_send(uint32_t *dshot_buf, uint32_t tim2_channel) {
+	// Stop any transfers
+	HAL_TIM_PWM_Stop_DMA(&htim2, tim2_channel);
+
+	// Begin transmission
+	HAL_TIM_PWM_Start_DMA(&htim2, tim2_channel, dshot_buf, DSHOT_FRAME_LEN);
 }

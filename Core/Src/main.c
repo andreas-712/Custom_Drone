@@ -104,10 +104,10 @@ int main(void)
   MX_I2C1_Init();
   MX_SPI1_Init();
   MX_TIM2_Init();
-  /* USER CODE BEGIN 2 */
-  // Prime the STM (slave) to receive 6-byte frame
-  HAL_SPI_Receive_IT(&hspi1, spiRxBuf, SPI_FRAME_LEN);
-  /* USER CODE END 2 */
+	/* USER CODE BEGIN 2 */
+	// Prime the STM (slave) to receive 6-byte frame
+	HAL_SPI_Receive_IT(&hspi1, spiRxBuf, SPI_FRAME_LEN);
+	/* USER CODE END 2 */
 
   /* Init scheduler */
   osKernelInitialize();  /* Call init function for freertos objects (in cmsis_os2.c) */
