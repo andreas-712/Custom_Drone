@@ -105,8 +105,6 @@ int main(void)
   MX_SPI1_Init();
   MX_TIM2_Init();
 	/* USER CODE BEGIN 2 */
-	// Prime the STM (slave) to receive 6-byte frame
-	HAL_SPI_Receive_IT(&hspi1, spiRxBuf, SPI_FRAME_LEN);
 	/* USER CODE END 2 */
 
   /* Init scheduler */

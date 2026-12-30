@@ -88,19 +88,8 @@ volatile uint32_t lastInputTime = 0;
 static float correction = 0;
 // Loads IMU data into this buffer
 static uint8_t imuRxBuf[IMU_RX_LEN];
-// Loads SPI data into this buffer
-uint8_t spiRxBuf[SPI_FRAME_LEN];
-// Each DMA stream reads its own frame asynchronously.
-static uint32_t dshot_buf[4][DSHOT_FRAME_LEN];
 // Processes and stores SPI data, then gets pushed to queue
 static Motion_t newMotion;
-// PWM data channels for motors
-static const uint32_t motorChannels[4] = {
-	TIM_CHANNEL_1,
-	TIM_CHANNEL_2,
-	TIM_CHANNEL_3,
-	TIM_CHANNEL_4
-};
 
 
 /* USER CODE END Variables */
@@ -194,9 +183,6 @@ void MX_FREERTOS_Init(void) {
 
 	/* USER CODE BEGIN RTOS_SEMAPHORES */
 
-	// Receive SPI data from Pi for throttle data
-	HAL_SPI_Receive_IT(&hspi1, spiRxBuf, SPI_FRAME_LEN);
-
 	/* USER CODE END RTOS_SEMAPHORES */
 
   /* USER CODE BEGIN RTOS_TIMERS */
@@ -267,7 +253,7 @@ void StartMotorTask(void *argument)
 {
 	/* USER CODE BEGIN StartMotorTask */
 
-	uint16_t throttle;
+	uint16_t throttle[4];
 	int32_t raw_dshot[4];
 	Motion_t motion;
 	Motion_t lastValidMotion = {
@@ -361,11 +347,9 @@ void StartMotorTask(void *argument)
 
 			for (int m = 0; m < 4; m++) {
 				int32_t raw = ramp_raw_value(disarmStartRaw[m], 0, elapsed, DISARMING_RAMP_TIME_MS);
-				uint16_t rampThrottle = raw_to_dshot(raw);
-
-				build_dshot(rampThrottle, TELEMETRY_STATE, dshot_buf[m]);
-				dshot_send(dshot_buf[m], motorChannels[m]);
+				throttle[m] = raw_to_dshot(raw);
 			}
+			dshot_send_all(throttle);
 
 			if (elapsed >= DISARMING_RAMP_TIME_MS) {
 				droneState = DRONE_DISARMED;
@@ -419,15 +403,9 @@ void StartMotorTask(void *argument)
 			else if (temp < MIN_RAW_THROTTLE) temp = MIN_RAW_THROTTLE;
 
 			lastMotorRaw[m] = temp;
-			throttle = raw_to_dshot(temp);
-
-			// Build the DShot packet, filling our buffer pointer with the bits
-			build_dshot(throttle, TELEMETRY_STATE, dshot_buf[m]);
-
-			// Send off the packet to TIM2 CH[m] via DMA + PWM
-			dshot_send(dshot_buf[m], motorChannels[m]);
-
+			throttle[m] = raw_to_dshot(temp);
 		}
+		dshot_send_all(throttle);
 	}
 	/* USER CODE END StartMotorTask */
 }
@@ -442,25 +420,23 @@ void StartMotorTask(void *argument)
 void StartSPITask(void *argument)
 {
 	/* USER CODE BEGIN StartSPITask */
-	/* Infinite loop */
-	for(;;)
+	static uint8_t spiRxBuf[SPI_FRAME_LEN];
+	SPI_ArmReceive(spiRxBuf);
+	for (;;)
 	{
-		// Blocks task until SPI_SemHandle flags that spiRxBuf is filled with new data
-		osSemaphoreAcquire(SPI_SemHandle, osWaitForever);
+		if (SPI_WaitForFrame()) {
+			// Decode the 3 axes (signed 16-bit ints)
+			// Python Pygame sends the side, then front, and finally vertical
+			// newMotion is just the buffer that holds the SPI data in the queue
+			newMotion.side = (int16_t)((spiRxBuf[0] << 8) | spiRxBuf[1]);
+			newMotion.front = (int16_t)((spiRxBuf[2] << 8) | spiRxBuf[3]);
+			newMotion.vertical = (int16_t)((spiRxBuf[4] << 8) | spiRxBuf[5]);
 
-		// Decode the 3 axes (signed 16-bit ints)
-		// Python Pygame sends the side, then front, and finally vertical
-		// newMotion is just the buffer that holds the SPI data in the queue
-		newMotion.side = (int16_t)((spiRxBuf[0] << 8) | spiRxBuf[1]);
-		newMotion.front = (int16_t)((spiRxBuf[2] << 8) | spiRxBuf[3]);
-		newMotion.vertical = (int16_t)((spiRxBuf[4] << 8) | spiRxBuf[5]);
-
-		// Re-arm STM for next transfer
-		HAL_SPI_Receive_IT(&hspi1, spiRxBuf, SPI_FRAME_LEN);
-
-		// Send the struct to ThrottleQueueHandle
-		// First 0U is priority (unused), second is for timeout (no timeout)
-		osMessageQueuePut(ThrottleQueueHandle, &newMotion, 0U, 0U);
+			// Send the struct to ThrottleQueueHandle
+			// First 0U is priority (unused), second 0U is for timeout (no timeout)
+			osMessageQueuePut(ThrottleQueueHandle, &newMotion, 0U, 0U);
+		}
+		SPI_ArmReceive(spiRxBuf);
 	}
 	/* USER CODE END StartSPITask */
 }
@@ -554,10 +530,8 @@ static int32_t ramp_raw_value(int32_t start, int32_t end, uint32_t elapsed, uint
 
 static void send_all_motors_dshot(uint16_t throttle)
 {
-	for (int m = 0; m < 4; m++) {
-		build_dshot(throttle, TELEMETRY_STATE, dshot_buf[m]);
-		dshot_send(dshot_buf[m], motorChannels[m]);
-	}
+	const uint16_t values[4] = {throttle, throttle, throttle, throttle};
+	dshot_send_all(values);
 }
 
 static void send_all_motors_raw(int32_t raw)

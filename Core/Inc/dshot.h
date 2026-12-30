@@ -1,7 +1,4 @@
-/*
- * This file is contains the build_dshot function,
- * along with necessary defines. Used for dshot.c
- */
+/* DShot motor output. */
 
 #ifndef DSHOT_H
 #define DSHOT_H
@@ -17,14 +14,7 @@
 #define MIN_DSHOT 48U
 #define MAX_DSHOT 2047U
 
-/*
- * Function prototypes
- */
-
-// Building 16-bit DShot packets: throttle, telemetry flag, CRC
-void build_dshot(uint16_t throttle, uint8_t telem, uint32_t *buf);
-
-// Sending DShot packets to ESC over DMA
-void dshot_send(uint32_t *buf, uint32_t channel);
+// Write all motor commands to RAM after the latest RAM-DMA transaction is complete
+void dshot_send_all(const uint16_t throttle[4]);
 
 #endif /* DSHOT_H */

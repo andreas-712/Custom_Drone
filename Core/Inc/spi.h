@@ -30,6 +30,7 @@ extern "C" {
 
 /* USER CODE BEGIN Includes */
 #include <stdint.h>
+#include <stdbool.h>
 /* USER CODE END Includes */
 
 /* USER CODE BEGIN Private defines */
@@ -38,8 +39,6 @@ extern "C" {
 #define SPI_FRAME_LEN 6U
 
 extern SPI_HandleTypeDef hspi1;
-// So spi.c can access the buffer
-extern uint8_t spiRxBuf[SPI_FRAME_LEN];
 
 // Motion types that will be received over SPI (from Pi joystick script)
 typedef struct {
@@ -52,7 +51,8 @@ typedef struct {
 void MX_SPI1_Init(void);
 
 /* USER CODE BEGIN Prototypes */
-
+void SPI_ArmReceive(uint8_t *buffer);
+bool SPI_WaitForFrame(void);
 /* USER CODE END Prototypes */
 
 #ifdef __cplusplus

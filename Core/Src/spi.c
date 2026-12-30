@@ -111,7 +111,12 @@ void HAL_SPI_MspInit(SPI_HandleTypeDef* spiHandle)
     HAL_NVIC_SetPriority(SPI1_IRQn, 6, 0);
     HAL_NVIC_EnableIRQ(SPI1_IRQn);
   /* USER CODE BEGIN SPI1_MspInit 1 */
-
+    // Watch PA4 rising edges without changing its SPI1_NSS alternate function
+    CLEAR_BIT(SYSCFG->EXTICR[1], SYSCFG_EXTICR2_EXTI4);
+    SET_BIT(EXTI->RTSR1, EXTI_RTSR1_TR4);
+    SET_BIT(EXTI_D1->IMR1, EXTI_IMR1_IM4);
+    // Let SPI1 process the last byte before checking completion
+    HAL_NVIC_SetPriority(EXTI4_IRQn, 7, 0);
   /* USER CODE END SPI1_MspInit 1 */
   }
 }
@@ -138,25 +143,72 @@ void HAL_SPI_MspDeInit(SPI_HandleTypeDef* spiHandle)
     /* SPI1 interrupt Deinit */
     HAL_NVIC_DisableIRQ(SPI1_IRQn);
   /* USER CODE BEGIN SPI1_MspDeInit 1 */
-
+    HAL_NVIC_DisableIRQ(EXTI4_IRQn);
+    CLEAR_BIT(EXTI_D1->IMR1, EXTI_IMR1_IM4);
+    CLEAR_BIT(EXTI->RTSR1, EXTI_RTSR1_TR4);
   /* USER CODE END SPI1_MspDeInit 1 */
   }
 }
 
 /* USER CODE BEGIN 1 */
 
-// Semaphore release function, for when SPI finishes transaction
-void HAL_SPI_RxCpltCallback(SPI_HandleTypeDef *hspi) {
-	if (hspi->Instance == SPI1) {
+static volatile bool frameComplete;
+
+// One wakeup per CS release, including short packets and HAL errors.
+void EXTI4_IRQHandler(void) {
+	if (__HAL_GPIO_EXTI_GET_IT(GPIO_PIN_4)) {
+		HAL_NVIC_DisableIRQ(EXTI4_IRQn);
+		__HAL_GPIO_EXTI_CLEAR_IT(GPIO_PIN_4);
+		frameComplete = HAL_SPI_GetState(&hspi1) == HAL_SPI_STATE_READY &&
+		                HAL_SPI_GetError(&hspi1) == HAL_SPI_ERROR_NONE;
 		osSemaphoreRelease(SPI_SemHandle);
 	}
 }
 
-void HAL_SPI_ErrorCallback(SPI_HandleTypeDef *hspi) {
-	if (hspi->Instance == SPI1) {
-		// Re-arm Rx to eventually receive new data
-		HAL_SPI_Receive_IT(hspi, spiRxBuf, SPI_FRAME_LEN);
+static void AbortReceive(void) {
+	// A new clock edge must not run the SPI ISR during a partial-frame reset.
+	HAL_NVIC_DisableIRQ(SPI1_IRQn);
+	HAL_SPI_Abort(&hspi1);
+	HAL_NVIC_ClearPendingIRQ(SPI1_IRQn);
+	HAL_NVIC_EnableIRQ(SPI1_IRQn);
+}
+
+// StartSPITask calls this before the first packet and after each packet
+void SPI_ArmReceive(uint8_t *buffer) {
+	// for (;;) has no stop condition. Keep retrying until we reach return.
+	for (;;) {
+		// PA4 is cs (reset == low)
+		// Wait for CS to go high to avoid reading a transfer halfway through
+		while (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_4) == GPIO_PIN_RESET) {
+			osDelay(1);
+		}
+
+		// Clear any old CS rising edge at the pin's edge detector (EXTI) and the CPU's interrupt controller (NVIC)
+		__HAL_GPIO_EXTI_CLEAR_IT(GPIO_PIN_4);
+		HAL_NVIC_ClearPendingIRQ(EXTI4_IRQn);
+		// Request 6 bytes to receive, check CS value and edge reads
+		if (HAL_SPI_Receive_IT(&hspi1, buffer, SPI_FRAME_LEN) == HAL_OK &&
+		    HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_4) == GPIO_PIN_SET &&
+		    !__HAL_GPIO_EXTI_GET_IT(GPIO_PIN_4)) {
+			// Let the next CS rising edge wake StartSPITask via the semaphore
+			HAL_NVIC_EnableIRQ(EXTI4_IRQn);
+			return;
+		}
+
+		// HAL failed to arm
+		AbortReceive();
+		osDelay(1);
 	}
+}
+
+bool SPI_WaitForFrame(void) {
+	osSemaphoreAcquire(SPI_SemHandle, osWaitForever);
+	if (!frameComplete) {
+		// Discard partial bytes before another CS assertion can complete the buffer
+		AbortReceive();
+		return false;
+	}
+	return true;
 }
 
 /* USER CODE END 1 */
